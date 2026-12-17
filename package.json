@@ -9,7 +9,7 @@
     "start": "node server.mjs",
     "lint": "next lint",
     "electron": "electron .",
-    "widget": "concurrently --kill-others \"npm run dev\" \"wait-on http://127.0.0.1:3000 && electron .\"",
+    "widget": "concurrently --kill-others \"npm run dev\" \"wait-on http://127.0.0.1:3010 && electron .\"",
     "pm2:start": "pm2 start ecosystem.config.cjs",
     "pm2:stop": "pm2 stop dev-logs",
     "pm2:restart": "pm2 restart dev-logs",

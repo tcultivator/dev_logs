@@ -19,7 +19,7 @@ const { getToken } = await import("next-auth/jwt");
 const next = nextModule.default;
 // Listen on all interfaces so phones/PCs on the same Wi‑Fi can connect.
 const hostname = process.env.HOST || "0.0.0.0";
-const port = Number(process.env.PORT || 3000);
+const port = Number(process.env.PORT || 3010);
 
 function lanAddresses() {
   const out = [];

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { loginErrorMessage } from "@/lib/login-error";
@@ -98,9 +99,7 @@ export default function AuthScreen() {
         {loading ? (
           <p className="auth-note">Loading users…</p>
         ) : users.length === 0 ? (
-          <p className="auth-note">
-            No users yet. Create one in the database, then refresh this page.
-          </p>
+          <p className="auth-note">No users yet. Create an account to start.</p>
         ) : (
           <ul className="user-select-list">
             {users.map((user) => {
@@ -130,6 +129,10 @@ export default function AuthScreen() {
             })}
           </ul>
         )}
+
+        <p className="auth-switch">
+          New here? <Link href="/signup">Create an account</Link>
+        </p>
       </section>
     </main>
   );
