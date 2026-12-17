@@ -39,7 +39,7 @@ if errorlevel 1 (
 call npx pm2 save
 echo.
 echo Dev Logs is running in the background.
-echo Open http://localhost:3000
+echo Open http://localhost:3010
 echo.
 call npx pm2 status
 pause

@@ -3,7 +3,7 @@ import type { TankFeed, TankFish, TankNotice } from "@/lib/tank-live";
 async function publish(body: unknown) {
   const secret = process.env.AUTH_SECRET;
   if (!secret) return;
-  const port = process.env.PORT || "3000";
+  const port = process.env.PORT || "3010";
   try {
     await fetch(`http://127.0.0.1:${port}/tank-live`, {
       method: "POST",
