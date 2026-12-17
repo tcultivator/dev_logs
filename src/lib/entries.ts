@@ -1,26 +1,44 @@
 export const ENTRY_TYPE_VALUES = [
-  "TICKET",
-  "LEARNING",
-  "DB_CHANGE",
-  "SQL",
-  "SNIPPET",
+  "TASKS",
+  "ISSUES",
+  "NEXT",
+  "TIME",
+  "PROGRESS",
+  "REMARKS",
 ] as const;
 
 export type EntryType = (typeof ENTRY_TYPE_VALUES)[number];
 
-export const DEFAULT_ENTRY_TYPE: EntryType = "TICKET";
+export const DEFAULT_ENTRY_TYPE: EntryType = "TASKS";
 
 export const ENTRY_TYPES: {
   value: EntryType;
   label: string;
+  heading: string;
   color: string;
 }[] = [
-  { value: "TICKET", label: "Log", color: "#0f766e" },
-  { value: "LEARNING", label: "Learning", color: "#7c3aed" },
-  { value: "DB_CHANGE", label: "DB Change", color: "#15803d" },
-  { value: "SQL", label: "SQL", color: "#a16207" },
-  { value: "SNIPPET", label: "Snippet", color: "#1d4ed8" },
+  { value: "TASKS", label: "Tasks Completed", heading: "Tasks Completed:", color: "#0f766e" },
+  { value: "ISSUES", label: "Issues Encountered", heading: "Issues Encountered:", color: "#b45309" },
+  { value: "NEXT", label: "Next Tasks", heading: "Next Tasks:", color: "#1d4ed8" },
+  { value: "TIME", label: "Time Spent", heading: "Time Spent: ", color: "#7c3aed" },
+  { value: "PROGRESS", label: "Progress (%)", heading: "Progress (%):", color: "#15803d" },
+  { value: "REMARKS", label: "Remarks", heading: "Remarks:", color: "#64748b" },
 ];
+
+const LEGACY_ENTRY_TYPES: Record<string, EntryType> = {
+  TICKET: "TASKS",
+  LEARNING: "TASKS",
+  DB_CHANGE: "TASKS",
+  SQL: "TASKS",
+  SNIPPET: "TASKS",
+};
+
+export function normalizeEntryType(value: string): EntryType {
+  if ((ENTRY_TYPE_VALUES as readonly string[]).includes(value)) {
+    return value as EntryType;
+  }
+  return LEGACY_ENTRY_TYPES[value] ?? "TASKS";
+}
 
 export const TICKET_STATUS_VALUES = ["OPEN", "IN_PROGRESS", "DONE"] as const;
 
@@ -47,7 +65,7 @@ export function statusMeta(status: TicketStatus | null | undefined) {
 }
 
 export function isTicketType(type: EntryType) {
-  return type === "TICKET";
+  return type === "TASKS";
 }
 
 export function isOpenTicketStatus(status: TicketStatus | null | undefined) {
@@ -127,6 +145,6 @@ export function formatTime(date: Date | string) {
   });
 }
 
-export function isCodeType(type: EntryType) {
-  return type === "SQL" || type === "SNIPPET";
+export function isCodeType(_type: EntryType) {
+  return false;
 }

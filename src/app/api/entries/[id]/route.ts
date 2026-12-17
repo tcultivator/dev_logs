@@ -37,7 +37,9 @@ export async function PATCH(request: Request, { params }: Params) {
       loggedOn: Date;
     }> = {};
 
-    if (typeof body.title === "string") data.title = body.title.trim();
+    if (typeof body.title === "string") {
+      data.title = body.title.trim().toUpperCase();
+    }
     if (typeof body.body === "string") data.body = body.body.trim();
     if (typeof body.tags === "string") data.tags = body.tags.trim() || null;
     if (typeof body.done === "boolean") data.done = body.done;

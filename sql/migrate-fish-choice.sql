@@ -1,0 +1,3 @@
+ALTER TABLE `users`
+  ADD COLUMN `fish_tier` TINYINT UNSIGNED NULL,
+  ADD COLUMN `fish_line` VARCHAR(16) NULL;

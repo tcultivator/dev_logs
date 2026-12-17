@@ -1,18 +1,21 @@
 import { DefaultSession } from "next-auth";
+import type { UserRole } from "@/lib/users";
 
 declare module "next-auth" {
   interface Session {
     user: {
       id: string;
-      authType: "google" | "gmail";
-      needsPassword: boolean;
+      role: UserRole;
     } & DefaultSession["user"];
+  }
+
+  interface User {
+    role?: UserRole;
   }
 }
 
-declare module "@auth/core/jwt" {
+declare module "next-auth/jwt" {
   interface JWT {
-    authType?: "google" | "gmail";
-    needsPassword?: boolean;
+    role?: UserRole;
   }
 }

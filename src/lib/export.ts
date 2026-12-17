@@ -1,4 +1,4 @@
-import { EntryType, TicketStatus, formatDate } from "@/lib/entries";
+import { ENTRY_TYPES, EntryType, TicketStatus, formatDate } from "@/lib/entries";
 
 export type ExportEntry = {
   title: string;
@@ -9,52 +9,8 @@ export type ExportEntry = {
   projectName?: string | null;
 };
 
-type TitleGroup = { title: string; notes: string[] };
-type ProjectGroup = { project: string; titles: TitleGroup[] };
-
-function groupByProjectThenTitle(entries: ExportEntry[]): ProjectGroup[] {
-  const projectMap = new Map<
-    string,
-    { project: string; titles: Map<string, TitleGroup> }
-  >();
-
-  for (const entry of entries) {
-    const note = entry.body.trim();
-    if (!note) continue;
-
-    const projectLabel = entry.projectName?.trim() || "No project";
-    const projectKey = projectLabel.toLowerCase();
-    const titleLabel = entry.title.trim();
-    const titleKey = titleLabel.toLowerCase();
-
-    let projectGroup = projectMap.get(projectKey);
-    if (!projectGroup) {
-      projectGroup = { project: projectLabel, titles: new Map() };
-      projectMap.set(projectKey, projectGroup);
-    }
-
-    const existingTitle = projectGroup.titles.get(titleKey);
-    if (existingTitle) {
-      existingTitle.notes.push(note);
-    } else {
-      projectGroup.titles.set(titleKey, {
-        title: titleLabel,
-        notes: [note],
-      });
-    }
-  }
-
-  return Array.from(projectMap.values()).map((group) => ({
-    project: group.project,
-    titles: Array.from(group.titles.values()),
-  }));
-}
-
-/** Strip existing list markers so every line gets the same bullet. */
 function stripBulletPrefix(line: string) {
-  return line
-    .replace(/^\s*(?:[-*•–—▪▸►●○]|[\d]+[.)])\s+/, "")
-    .trim();
+  return line.replace(/^\s*(?:[-*•–—▪▸►●○]|[\d]+[.)])\s+/, "").trim();
 }
 
 function toBulletLines(note: string) {
@@ -65,33 +21,50 @@ function toBulletLines(note: string) {
     .map((line) => `- ${stripBulletPrefix(line)}`);
 }
 
-function formatGroupedSection(projects: ProjectGroup[]) {
-  if (!projects.length) return "";
+function sectionText(entries: ExportEntry[], type: EntryType) {
+  const groups = new Map<string, { project: string; blocks: string[] }>();
 
-  return projects
-    .map((project) => {
-      const titleBlocks = project.titles
-        .map((group) => {
-          const bullets = group.notes.flatMap(toBulletLines).join("\n");
-          return `${group.title}\n${bullets}`;
-        })
-        .join("\n\n");
+  for (const entry of entries) {
+    if (entry.type !== type) continue;
+    if (type === "TASKS" && entry.status !== "DONE" && !entry.done) continue;
 
-      return `[${project.project}]\n\n${titleBlocks}`;
+    const title = entry.title.trim();
+    const body = entry.body.trim();
+    const notes =
+      body && body !== title ? toBulletLines(body) : toBulletLines(title || body);
+    if (!notes.length) continue;
+
+    const project = entry.projectName?.trim() || "";
+    const key = project.toLowerCase();
+    let group = groups.get(key);
+    if (!group) {
+      group = { project, blocks: [] };
+      groups.set(key, group);
+    }
+
+    group.blocks.push(
+      title && body && body !== title ? `${title}\n${notes.join("\n")}` : notes.join("\n")
+    );
+  }
+
+  return Array.from(groups.values())
+    .map((group) => {
+      const body = group.blocks.join("\n\n");
+      return group.project ? `[${group.project}]\n\n${body}` : body;
     })
     .join("\n\n");
 }
 
-function isDoneTicket(entry: ExportEntry) {
-  return entry.type === "TICKET" && (entry.status === "DONE" || entry.done);
+function sectionBlock(heading: string, body: string) {
+  const text = body.trim();
+  return text ? `${heading}\n\n${text}` : `${heading}\n`;
 }
 
 export function buildDailyAccomplishmentText(options: {
   name?: string;
   date: Date | string;
   dateEnd?: Date | string;
-  /** Done tickets resolved in range (Tasks Completed). */
-  completedTickets: ExportEntry[];
+  entries: ExportEntry[];
 }) {
   const startLabel = formatDate(options.date);
   const endLabel = options.dateEnd ? formatDate(options.dateEnd) : null;
@@ -100,9 +73,7 @@ export function buildDailyAccomplishmentText(options: {
       ? `${startLabel} - ${endLabel}`
       : startLabel;
   const name = options.name?.trim() || "";
-
-  const completed = options.completedTickets.filter(isDoneTicket);
-  const tasksText = formatGroupedSection(groupByProjectThenTitle(completed));
+  const logs = options.entries;
 
   return [
     "DAILY ACCOMPLISHMENT",
@@ -110,21 +81,9 @@ export function buildDailyAccomplishmentText(options: {
     `Name: ${name}`,
     `Date: ${reportDate}`,
     "",
-    "Tasks Completed:",
-    "",
-    tasksText || "",
-    "",
-    "Issues Encountered:",
-    "",
-    "",
-    "Next Tasks:",
-    "",
-    "",
-    "Time Spent: ",
-    "",
-    "Progress (%):",
-    "",
-    "Remarks:",
+    ...ENTRY_TYPES.map((section) =>
+      sectionBlock(section.heading, sectionText(logs, section.value))
+    ),
     "",
   ].join("\n");
 }
@@ -138,7 +97,7 @@ export function downloadTextFile(filename: string, content: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export function toInputDate(date = new Date()) {

@@ -1,6 +1,15 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  FormEvent,
+  PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { signOut, useSession } from "next-auth/react";
 import {
   DEFAULT_ENTRY_TYPE,
@@ -17,8 +26,14 @@ import {
   statusMeta,
   typeMeta,
 } from "@/lib/entries";
-import AdminFrame from "@/components/AdminFrame";
+import AdminFrame, { NAV } from "@/components/AdminFrame";
 import AnalyticsView from "@/components/AnalyticsView";
+import FishTank, { type TankPellet } from "@/components/FishTank";
+import { io } from "socket.io-client";
+import { isTankCatch, isTankFeed, isTankFish, isTankNotice } from "@/lib/tank-live";
+import type { TankNotice } from "@/lib/tank-live";
+import { speciesName } from "@/lib/fish";
+import type { TankMate } from "@/lib/models";
 import ScratchPad from "@/components/ScratchPad";
 import ConsolidatedFormatModal from "@/components/ConsolidatedFormatModal";
 import {
@@ -61,7 +76,27 @@ type Page =
   | "capture"
   | "logs"
   | "projects"
-  | "scratch";
+  | "scratch"
+  | "users";
+
+type AdminUser = {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "user" | "admin";
+  logCount: number;
+  latestAt: string | null;
+  createdAt: string;
+};
+
+/** users.name only — used to auto-fill / default the export name field. */
+function nameColumnFromUser(user?: { name?: string | null } | null) {
+  return user?.name?.trim() || "";
+}
+
+function emailUsernameFromUser(user?: { email?: string | null } | null) {
+  return (user?.email ?? "").trim().split("@")[0] || "";
+}
 
 const emptyForm = {
   title: "",
@@ -107,6 +142,10 @@ function daysAgoInput(days: number) {
   return toInputDate(d);
 }
 
+function upperTitle(value: string) {
+  return value.toUpperCase();
+}
+
 function toExportEntry(entry: Entry) {
   return {
     title: entry.title,
@@ -130,14 +169,15 @@ async function apiFetch(input: string, init?: RequestInit) {
     throw new Error("Sign in required");
   }
   if (res.status === 403) {
-    window.location.assign("/set-password");
-    throw new Error("Set a password to continue");
+    throw new Error("You do not have access to that.");
   }
   return res;
 }
 
 export default function HomePage() {
   const { data: session } = useSession();
+  const isAdmin = session?.user?.role === "admin";
+  const fishKey = session?.user?.id || session?.user?.email || "angler";
   const [widgetMode] = useState(() => {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).has("widget");
@@ -148,7 +188,15 @@ export default function HomePage() {
     const p = params.get("page");
     if (
       p &&
-      ["dashboard", "analytics", "capture", "logs", "projects", "scratch"].includes(p)
+      [
+        "dashboard",
+        "analytics",
+        "capture",
+        "logs",
+        "projects",
+        "scratch",
+        "users",
+      ].includes(p)
     ) {
       return p as Page;
     }
@@ -157,10 +205,21 @@ export default function HomePage() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [form, setForm] = useState(freshForm);
+  const [today, setToday] = useState(() => toInputDate());
+  const todayRef = useRef(today);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [viewingEntry, setViewingEntry] = useState<Entry | null>(null);
+  const [viewingUser, setViewingUser] = useState<AdminUser | null>(null);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [projectName, setProjectName] = useState("");
+  const [projectTitles, setProjectTitles] = useState<string[]>([]);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [exportName, setExportName] = useState("");
+  const [tankExportFrom, setTankExportFrom] = useState(() => toInputDate());
+  const [tankExportTo, setTankExportTo] = useState(() => toInputDate());
+  const [tankCatch, setTankCatch] = useState(false);
+  const [remoteCatches, setRemoteCatches] = useState<string[]>([]);
+  const pendingCatchEnd = useRef(new Set<string>());
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
@@ -173,11 +232,22 @@ export default function HomePage() {
   const [importNotice, setImportNotice] = useState("");
   const [error, setError] = useState("");
   const [alerts, setAlerts] = useState<Entry[]>([]);
-  const [doneToday, setDoneToday] = useState<Entry[]>([]);
+  const [logTotal, setLogTotal] = useState(0);
+  const [tankMates, setTankMates] = useState<TankMate[]>([]);
+  const [lastFedAt, setLastFedAt] = useState<string | null | undefined>(
+    undefined
+  );
+  const [tankFood, setTankFood] = useState<TankPellet[]>([]);
+  const [notices, setNotices] = useState<TankNotice[]>([]);
+  const [tankMenuOpen, setTankMenuOpen] = useState(false);
+  const tankMenuRef = useRef<HTMLDivElement>(null);
+  const logTotalReq = useRef(0);
   const [unassigned, setUnassigned] = useState({ projects: 0, entries: 0 });
   const [claiming, setClaiming] = useState(false);
   const [preparingReport, setPreparingReport] = useState(false);
   const [reportWeeks, setReportWeeks] = useState<ConsolidatedWeek[] | null>(null);
+  const viewingOtherUser =
+    Boolean(viewingUser) && viewingUser?.id !== session?.user?.id;
 
   const loadProjects = useCallback(async () => {
     const res = await apiFetch("/api/projects");
@@ -186,7 +256,7 @@ export default function HomePage() {
   }, []);
 
   const loadAlerts = useCallback(async () => {
-    const res = await apiFetch("/api/entries?type=TICKET&status=open");
+    const res = await apiFetch("/api/entries?type=TASKS&status=open");
     if (!res.ok) return;
     const tickets = (await res.json()) as Entry[];
     const open = tickets
@@ -198,22 +268,37 @@ export default function HomePage() {
     setAlerts(open);
   }, []);
 
-  const loadDoneToday = useCallback(async () => {
-    const today = toInputDate();
-    const params = new URLSearchParams({
-      type: "TICKET",
-      status: "DONE",
-      dateField: "resolved_at",
-      from: today,
-      to: today,
-    });
-    const res = await apiFetch(`/api/entries?${params}`);
+  const loadLogTotal = useCallback(async () => {
+    const req = ++logTotalReq.current;
+    const res = await apiFetch("/api/entries?count=1&scope=today");
     if (!res.ok) return;
-    setDoneToday(await res.json());
+    const data = await res.json();
+    const total = Number(data.total);
+    if (!Number.isFinite(total) || req !== logTotalReq.current) return;
+    setLogTotal(total);
+    setLastFedAt(typeof data.latestAt === "string" ? data.latestAt : null);
   }, []);
 
+  const loadTankMates = useCallback(async () => {
+    const res = await apiFetch("/api/tank");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data.fish)) return;
+    setTankMates(data.fish);
+  }, []);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (!isAdmin) {
+      setAdminUsers([]);
+      return;
+    }
+    const res = await apiFetch("/api/users");
+    if (!res.ok) throw new Error("Failed to load users");
+    setAdminUsers(await res.json());
+  }, [isAdmin]);
+
   const loadEntries = useCallback(async () => {
-    if (page === "scratch" || page === "analytics") return;
+    if (page === "scratch" || page === "analytics" || page === "users") return;
 
     const params = new URLSearchParams();
 
@@ -224,6 +309,12 @@ export default function HomePage() {
       params.set("from", toInputDate());
       params.set("to", toInputDate());
     } else if (page === "logs") {
+      if (
+        viewingUser &&
+        viewingUser.id !== session?.user?.id
+      ) {
+        params.set("userId", viewingUser.id);
+      }
       if (dateFrom || dateTo) {
         if (dateFrom) params.set("from", dateFrom);
         if (dateTo) params.set("to", dateTo);
@@ -238,7 +329,16 @@ export default function HomePage() {
     const res = await apiFetch(`/api/entries?${params.toString()}`);
     if (!res.ok) throw new Error("Failed to load entries");
     setEntries(await res.json());
-  }, [page, query, typeFilter, projectFilter, dateFrom, dateTo]);
+  }, [
+    page,
+    query,
+    typeFilter,
+    projectFilter,
+    dateFrom,
+    dateTo,
+    viewingUser,
+    session?.user?.id,
+  ]);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -252,7 +352,9 @@ export default function HomePage() {
         loadProjects(),
         loadEntries(),
         loadAlerts(),
-        loadDoneToday(),
+        loadLogTotal(),
+        loadTankMates(),
+        page === "users" ? loadAdminUsers() : Promise.resolve(),
       ]);
       setUnassigned(unassignedData);
     } catch (e) {
@@ -264,20 +366,299 @@ export default function HomePage() {
     } finally {
       setLoading(false);
     }
-  }, [loadProjects, loadEntries, loadAlerts, loadDoneToday]);
+  }, [
+    loadProjects,
+    loadEntries,
+    loadAlerts,
+    loadLogTotal,
+    loadTankMates,
+    loadAdminUsers,
+    page,
+  ]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   useEffect(() => {
-    const name = session?.user?.name?.trim() || "";
+    if (page === "users" && session?.user && !isAdmin) {
+      setPage("dashboard");
+    }
+  }, [page, session?.user, isAdmin]);
+
+  const editingRef = useRef(editingId);
+  editingRef.current = editingId;
+
+  const rollToday = useCallback(() => {
+    const next = toInputDate();
+    const previous = todayRef.current;
+    if (previous === next) return;
+    todayRef.current = next;
+    setToday(next);
+    setLogTotal(0);
+    // Keep date pickers on “today” when the calendar day rolls forward.
+    setTankExportFrom((value) => (value === previous ? next : value));
+    setTankExportTo((value) => (value === previous ? next : value));
+    setDateFrom((value) => (value === previous ? next : value));
+    setDateTo((value) => (value === previous ? next : value));
+    if (!editingRef.current) {
+      setForm((fields) =>
+        fields.loggedOn === previous ? { ...fields, loggedOn: next } : fields
+      );
+    }
+    void loadLogTotal();
+    void loadTankMates();
+  }, [loadLogTotal, loadTankMates]);
+
+  function applyDateMax(root: ParentNode | null) {
+    const next = toInputDate();
+    root
+      ?.querySelectorAll<HTMLInputElement>('input[type="date"]')
+      .forEach((input) => {
+        input.max = next;
+      });
+    rollToday();
+  }
+
+  function prepareDateLimit(event: PointerEvent<HTMLFormElement>) {
+    applyDateMax(event.currentTarget);
+  }
+
+  useLayoutEffect(() => {
+    rollToday();
+    let midnightTimer = 0;
+    function armMidnight() {
+      const now = new Date();
+      const at = new Date(now);
+      at.setHours(24, 0, 5, 0);
+      midnightTimer = window.setTimeout(() => {
+        rollToday();
+        armMidnight();
+      }, Math.max(1000, at.getTime() - now.getTime()));
+    }
+    function onVisible() {
+      if (document.visibilityState === "visible") rollToday();
+    }
+    armMidnight();
+    const timer = window.setInterval(rollToday, 30000);
+    window.addEventListener("focus", rollToday);
+    window.addEventListener("pageshow", rollToday);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(midnightTimer);
+      window.removeEventListener("focus", rollToday);
+      window.removeEventListener("pageshow", rollToday);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [rollToday]);
+
+  useEffect(() => {
+    if (page !== "dashboard") return;
+    const timer = window.setInterval(loadTankMates, 20000);
+    return () => window.clearInterval(timer);
+  }, [page, loadTankMates]);
+
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const userIdRef = useRef(session?.user?.id || "");
+  userIdRef.current = session?.user?.id || "";
+  const tankMatesRef = useRef(tankMates);
+  tankMatesRef.current = tankMates;
+
+  function pushNotice(notice: TankNotice) {
+    setNotices((list) => {
+      if (list.some((item) => item.id === notice.id)) return list;
+      if (
+        notice.kind === "export" &&
+        list.some((item) => item.kind === "export" && item.text === notice.text)
+      ) {
+        return list;
+      }
+      return [...list, notice].slice(-3);
+    });
+    window.setTimeout(() => {
+      setNotices((list) => list.filter((item) => item.id !== notice.id));
+    }, 5600);
+  }
+
+  const pushNoticeRef = useRef(pushNotice);
+  pushNoticeRef.current = pushNotice;
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const socket = io({
+      path: "/socket.io",
+      withCredentials: true,
+    });
+
+    socket.on("tank:fish", (payload: unknown) => {
+      if (!isTankFish(payload)) return;
+      if (!tankMatesRef.current.some((mate) => mate.id === payload.userId)) {
+        void loadTankMates();
+      }
+      const line =
+        payload.line === "legend" ||
+        payload.line === "classic" ||
+        payload.line === "reef"
+          ? payload.line
+          : undefined;
+      const choice: number | null =
+        payload.choice === null
+          ? null
+          : typeof payload.choice === "number"
+            ? payload.choice
+            : payload.tier;
+      setTankMates((list) =>
+        list.map((mate) =>
+          mate.id === payload.userId
+            ? {
+                ...mate,
+                fishTier: choice,
+                fishLine: line ?? mate.fishLine,
+              }
+            : mate
+        )
+      );
+      const species = speciesName(line ?? "classic", payload.tier);
+      const known = tankMatesRef.current.find((mate) => mate.id === payload.userId);
+      pushNoticeRef.current({
+        id: `fish-${payload.userId}-${payload.tier}-${Date.now()}`,
+        name: payload.name || known?.name || "Someone",
+        text: `is swimming as a ${species}`,
+        kind: "fish",
+      });
+    });
+
+    socket.on("tank:notice", (payload: unknown) => {
+      if (!isTankNotice(payload)) return;
+      pushNoticeRef.current(payload);
+    });
+
+    socket.on("tank:catch", (payload: unknown) => {
+      if (!isTankCatch(payload)) return;
+      if (payload.userId === userIdRef.current) return;
+      setRemoteCatches((ids) => {
+        const has = ids.includes(payload.userId);
+        if (payload.active) {
+          if (pendingCatchEnd.current.has(payload.userId)) {
+            pendingCatchEnd.current.delete(payload.userId);
+            return ids;
+          }
+          return has ? ids : [...ids, payload.userId];
+        }
+        if (!has) {
+          pendingCatchEnd.current.add(payload.userId);
+          return ids;
+        }
+        return ids.filter((id) => id !== payload.userId);
+      });
+    });
+
+    socket.on("tank:feed", (payload: unknown) => {
+      if (!isTankFeed(payload)) return;
+      const mine = payload.userId === userIdRef.current;
+      if (mine) {
+        setLogTotal((current) => Math.max(current, payload.logs));
+        setLastFedAt(new Date().toISOString());
+      }
+      if (!tankMatesRef.current.some((mate) => mate.id === payload.userId)) {
+        void loadTankMates();
+      }
+      setTankMates((list) =>
+        list.map((mate) =>
+          mate.id === payload.userId
+            ? {
+                ...mate,
+                logs: Math.max(mate.logs, payload.logs),
+                latestAt: new Date().toISOString(),
+              }
+            : mate
+        )
+      );
+      const title = payload.title.trim() || "Log";
+      pushNoticeRef.current({
+        id: `log-${payload.id}`,
+        name: payload.name,
+        text: `fed “${title.length > 42 ? `${title.slice(0, 42)}…` : title}”`,
+        kind: "log",
+      });
+      if (pageRef.current !== "dashboard") return;
+      setTankFood((list) =>
+        list.some((item) => item.id === payload.id)
+          ? list
+          : [
+              ...list,
+              {
+                id: payload.id,
+                title: mine ? title : `${payload.name}: ${title}`,
+                ownerId: payload.userId,
+              },
+            ]
+      );
+    });
+
+    return () => {
+      socket.close();
+    };
+  }, [session?.user?.id, loadTankMates]);
+
+  // Auto-fill Export name from users.name when present; otherwise leave blank for typing.
+  const nameColumnDefault = useMemo(
+    () =>
+      viewingOtherUser
+        ? nameColumnFromUser(viewingUser)
+        : nameColumnFromUser(session?.user),
+    [viewingOtherUser, viewingUser?.name, session?.user?.name]
+  );
+
+  useEffect(() => {
+    const name = nameColumnFromUser(session?.user);
     if (!name) return;
     setImportText((current) =>
       current === accomplishmentTemplate() ? accomplishmentTemplate(name) : current
     );
-    setExportName((current) => current || name);
   }, [session?.user?.name]);
+
+  useEffect(() => {
+    setExportName(nameColumnDefault);
+  }, [nameColumnDefault]);
+
+  useEffect(() => {
+    const projectId = form.projectId;
+    if (!projectId) {
+      setProjectTitles([]);
+      setTitleMenuOpen(false);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const res = await apiFetch(
+        `/api/entries?projectId=${encodeURIComponent(projectId)}&titles=1`
+      );
+      if (!res.ok || cancelled) return;
+      const data = await res.json().catch(() => null);
+      if (cancelled || !data || !Array.isArray(data.titles)) return;
+      setProjectTitles(
+        data.titles
+          .map((value: unknown) =>
+            typeof value === "string" ? value.trim() : ""
+          )
+          .filter(Boolean)
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.projectId]);
+
+  const tankTitleSuggestions = useMemo(() => {
+    const q = form.title.trim().toUpperCase();
+    if (!q) return projectTitles;
+    return projectTitles.filter((title) => title.toUpperCase().includes(q));
+  }, [form.title, projectTitles]);
 
   useEffect(() => {
     if (!viewingEntry) return;
@@ -288,7 +669,29 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [viewingEntry]);
 
-  const todayKey = toInputDate();
+  useEffect(() => {
+    if (!tankMenuOpen) return;
+    function onPointer(event: MouseEvent) {
+      if (!tankMenuRef.current?.contains(event.target as Node)) {
+        setTankMenuOpen(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setTankMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [tankMenuOpen]);
+
+  // Prefer the live clock so a long-lived tab cannot leave max stuck
+  // on an older day (e.g. 19th when today is 21st).
+  const liveToday = toInputDate();
+  const dateMax = liveToday > today ? liveToday : today;
+  const todayKey = dateMax;
 
   const todayEntries = useMemo(
     () =>
@@ -298,30 +701,6 @@ export default function HomePage() {
 
   const openTickets = alerts;
 
-  const inProgressCount = useMemo(
-    () => alerts.filter((a) => a.status === "IN_PROGRESS").length,
-    [alerts]
-  );
-
-  const nextOpen = openTickets[0] ?? null;
-  const latestDone = doneToday[0] ?? null;
-
-  const weekPoints = useMemo(() => {
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = new Date();
-      date.setDate(date.getDate() - (6 - index));
-      const key = toInputDate(date);
-      const count = entries.filter(
-        (entry) => toInputDate(new Date(entry.createdAt)) === key
-      ).length;
-      const label = date
-        .toLocaleDateString(undefined, { weekday: "short" })
-        .slice(0, 3)
-        .toUpperCase();
-      return { key, count, label };
-    });
-  }, [entries]);
-
   const activeDateLabel = useMemo(() => {
     const from = dateFrom || toInputDate();
     const to = dateTo || dateFrom || toInputDate();
@@ -330,30 +709,39 @@ export default function HomePage() {
     return from === to ? fromLabel : `${fromLabel} – ${toLabel}`;
   }, [dateFrom, dateTo]);
 
+  const viewingUserLabel =
+    emailUsernameFromUser(viewingUser) || viewingUser?.email || "user";
+
   const pageTitle = {
-    dashboard: "Board",
+    dashboard: "Tank",
     analytics: "Analytics",
     capture: editingId ? "Edit log" : "New log",
-    logs: "Work logs",
+    logs: viewingOtherUser ? `${viewingUserLabel}'s logs` : "Work logs",
     projects: "Projects",
     scratch: "Scratch paper",
+    users: "Users",
   }[page];
 
   const pageSub = {
-    dashboard: "Open logs and recent activity",
+    dashboard: "Log work to feed your fish",
     analytics: "Charts for the logs in a date range",
     capture:
       "Paste a daily accomplishment and the logs are created on that date",
-    logs: `Browsing ${activeDateLabel}`,
+    logs: viewingOtherUser
+      ? `Viewing ${viewingUser?.email || viewingUserLabel} · ${activeDateLabel}`
+      : `Browsing ${activeDateLabel}`,
     projects: "Group your logs and notes by project / repo",
     scratch: "Dump thoughts here — organized, no save",
+    users: "Log counts and open another user’s logs",
   }[page];
 
   function goPage(next: Page) {
+    if (next !== "logs") setViewingUser(null);
     setPage(next);
   }
 
   function goLogsToday() {
+    setViewingUser(null);
     const today = toInputDate();
     setDateFrom(today);
     setDateTo(today);
@@ -361,12 +749,31 @@ export default function HomePage() {
   }
 
   function goAllLogs() {
+    if (!viewingOtherUser) setViewingUser(null);
     setDateFrom("");
     setDateTo("");
     setQuery("");
     setTypeFilter("");
     setProjectFilter("");
-    goPage("logs");
+    setPage("logs");
+  }
+
+  function openUserLogs(user: AdminUser) {
+    setViewingUser(user);
+    setExportName(
+      user.name?.trim() || user.email.split("@")[0] || user.email
+    );
+    setDateFrom("");
+    setDateTo("");
+    setQuery("");
+    setTypeFilter("");
+    setProjectFilter("");
+    setPage("logs");
+  }
+
+  function exitViewingUser() {
+    setViewingUser(null);
+    setPage("users");
   }
 
   function onDateFromChange(value: string) {
@@ -379,39 +786,106 @@ export default function HomePage() {
     if (value && dateFrom && value < dateFrom) setDateFrom(value);
   }
 
+  function announceTank(
+    kind: "export_txt" | "export_txt_range" | "export_docx"
+  ) {
+    void apiFetch("/api/tank", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind }),
+    });
+  }
+
+  function signalCatch(active: boolean) {
+    void apiFetch("/api/tank", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ catch: active }),
+    });
+  }
+
   async function exportNotepad(range?: { from: string; to: string }) {
     const fromValue = range?.from || dateFrom || dateTo || toInputDate();
     const toValue = range?.to || dateTo || dateFrom || toInputDate();
+    void signalCatch(true);
 
     try {
-      const doneParams = new URLSearchParams({
-        type: "TICKET",
-        status: "DONE",
-        dateField: "resolved_at",
+      const params = new URLSearchParams({
         from: fromValue,
         to: toValue,
       });
 
-      const doneRes = await apiFetch(`/api/entries?${doneParams}`);
-      if (!doneRes.ok) {
+      const res = await apiFetch(`/api/entries?${params}`);
+      if (!res.ok) {
         throw new Error("Failed to load logs for export");
       }
 
-      const completedTickets = (await doneRes.json()) as Entry[];
+      const logs = (await res.json()) as Entry[];
 
       const text = buildDailyAccomplishmentText({
-        name: exportName,
+        name: exportName.trim(),
         date: parseInputDate(fromValue),
         dateEnd: parseInputDate(toValue),
-        completedTickets: completedTickets.map(toExportEntry),
+        entries: logs.map(toExportEntry),
       });
       const filename =
         fromValue === toValue
           ? `daily-accomplishment-${fromValue}.txt`
           : `daily-accomplishment-${fromValue}_to_${toValue}.txt`;
       downloadTextFile(filename, text);
+      void announceTank(
+        fromValue === toValue ? "export_txt" : "export_txt_range"
+      );
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Export failed");
+      return false;
+    } finally {
+      window.setTimeout(() => signalCatch(false), 700);
+    }
+  }
+
+  function onTankExportFromChange(value: string) {
+    setTankExportFrom(value);
+    if (value && tankExportTo && value > tankExportTo) setTankExportTo(value);
+  }
+
+  function onTankExportToChange(value: string) {
+    setTankExportTo(value);
+    if (value && tankExportFrom && value < tankExportFrom) {
+      setTankExportFrom(value);
+    }
+  }
+
+  async function exportFromTank() {
+    if (tankCatch) return;
+    const from = tankExportFrom || tankExportTo || toInputDate();
+    const to = tankExportTo || tankExportFrom || toInputDate();
+    setTankCatch(true);
+    const started = Date.now();
+    let saved = false;
+    try {
+      saved = await exportNotepad({ from, to });
+      if (saved) {
+        pushNotice({
+          id: `export-${Date.now()}`,
+          name:
+            session?.user?.name?.trim() ||
+            session?.user?.email?.split("@")[0] ||
+            "You",
+          text:
+            from === to
+              ? "exported a daily accomplishment"
+              : "exported a date-range accomplishment",
+          kind: "export",
+        });
+      }
+    } finally {
+      const bite = 1600 - (Date.now() - started);
+      if (bite > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, bite));
+      }
+      setTankCatch(false);
     }
   }
 
@@ -420,10 +894,13 @@ export default function HomePage() {
     setError("");
     try {
       const doneParams = new URLSearchParams({
-        type: "TICKET",
+        type: "TASKS",
         status: "DONE",
         dateField: "resolved_at",
       });
+      if (viewingOtherUser && viewingUser) {
+        doneParams.set("userId", viewingUser.id);
+      }
       const doneRes = await apiFetch(`/api/entries?${doneParams}`);
       if (!doneRes.ok) {
         throw new Error("Failed to load logs for the consolidated report");
@@ -454,7 +931,7 @@ export default function HomePage() {
 
   async function exportChosenFormat(format: ReportFormat) {
     if (!reportWeeks?.length) return;
-    const name = exportName.trim() || session?.user?.name?.trim() || "";
+    const name = exportName.trim();
     const fromValue = toInputDate(reportWeeks[0].start);
     const toValue = toInputDate(reportWeeks[reportWeeks.length - 1].end);
     const filename =
@@ -462,19 +939,15 @@ export default function HomePage() {
         ? `consolidated-${fromValue}.docx`
         : `consolidated-${fromValue}_to_${toValue}.docx`;
     await downloadConsolidatedDocx(filename, name, reportWeeks, format);
+    if (!viewingOtherUser) void announceTank("export_docx");
     setReportWeeks(null);
-  }
-
-  function exportTodayAccomplishment() {
-    const today = toInputDate();
-    return exportNotepad({ from: today, to: today });
   }
 
   function startEdit(entry: Entry) {
     setViewingEntry(null);
     setEditingId(entry.id);
     setForm({
-      title: entry.title,
+      title: upperTitle(entry.title),
       body: entry.body,
       type: entry.type,
       status: entry.status ?? "OPEN",
@@ -551,7 +1024,7 @@ export default function HomePage() {
     }
 
     const kept = {
-      title: form.title,
+      title: upperTitle(form.title),
       type: form.type,
       status: form.status,
       projectId: form.projectId,
@@ -560,15 +1033,18 @@ export default function HomePage() {
 
     try {
       const payload = {
-        title: form.title,
+        title: kept.title,
         body: form.body,
         type: form.type,
         tags: form.tags,
         projectId: form.projectId || null,
         loggedOn: form.loggedOn,
-        ...(isTicketType(form.type) ? { status: form.status } : {}),
+        ...(isTicketType(form.type)
+          ? { status: editingId ? form.status : "DONE" }
+          : {}),
       };
 
+      const creating = !editingId;
       const res = await apiFetch(
         editingId ? `/api/entries/${editingId}` : "/api/entries",
         {
@@ -578,9 +1054,32 @@ export default function HomePage() {
         }
       );
 
+      const saved = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save entry");
+        throw new Error(saved.error || "Failed to save entry");
+      }
+
+      if (
+        creating &&
+        page === "dashboard" &&
+        typeof saved.id === "string"
+      ) {
+        const req = ++logTotalReq.current;
+        const countRes = await apiFetch("/api/entries?count=1&scope=today");
+        const countData = countRes.ok
+          ? await countRes.json().catch(() => null)
+          : null;
+        const total = Number(countData?.total);
+        setTankFood((list) =>
+          list.some((item) => item.id === saved.id)
+            ? list
+            : [...list, { id: saved.id, title: kept.title, ownerId: fishKey }]
+        );
+        setLastFedAt(new Date().toISOString());
+        if (req === logTotalReq.current) {
+          if (Number.isFinite(total)) setLogTotal(total);
+          else setLogTotal((current) => current + 1);
+        }
       }
 
       setForm({
@@ -591,11 +1090,19 @@ export default function HomePage() {
         projectId: kept.projectId,
         loggedOn: kept.loggedOn || toInputDate(),
       });
+      if (kept.projectId && kept.title) {
+        setProjectTitles((list) =>
+          list.includes(kept.title) ? list : [kept.title, ...list]
+        );
+      }
+      setTitleMenuOpen(false);
       setEditingId(null);
       await loadEntries();
       await loadProjects();
       await loadAlerts();
-      await loadDoneToday();
+      if (!(creating && page === "dashboard")) {
+        await loadLogTotal();
+      }
       if (isTicketType(kept.type) && kept.loggedOn === toInputDate()) {
         goPage("dashboard");
       }
@@ -638,7 +1145,6 @@ export default function HomePage() {
       if (viewingEntry?.id === entry.id) setViewingEntry(updated);
       await loadEntries();
       await loadAlerts();
-      await loadDoneToday();
     }
   }
 
@@ -648,7 +1154,6 @@ export default function HomePage() {
     if (res.ok) {
       await loadEntries();
       await loadAlerts();
-      await loadDoneToday();
       if (viewingEntry?.id === id) closeView();
     }
   }
@@ -761,13 +1266,15 @@ export default function HomePage() {
           <button className="btn" type="button" onClick={() => openView(entry)}>
             View
           </button>
-          <button
-            className="btn btn--ghost"
-            type="button"
-            onClick={() => startEdit(entry)}
-          >
-            Edit
-          </button>
+          {!viewingOtherUser ? (
+            <button
+              className="btn btn--ghost"
+              type="button"
+              onClick={() => startEdit(entry)}
+            >
+              Edit
+            </button>
+          ) : null}
           {code ? (
             <button
               className="btn btn--ghost"
@@ -777,14 +1284,16 @@ export default function HomePage() {
               Copy
             </button>
           ) : null}
-          {ticketStatusActions(entry)}
-          <button
-            className="btn btn--danger"
-            type="button"
-            onClick={() => removeEntry(entry.id)}
-          >
-            Delete
-          </button>
+          {!viewingOtherUser ? ticketStatusActions(entry) : null}
+          {!viewingOtherUser ? (
+            <button
+              className="btn btn--danger"
+              type="button"
+              onClick={() => removeEntry(entry.id)}
+            >
+              Delete
+            </button>
+          ) : null}
         </div>
       </article>
     );
@@ -794,6 +1303,7 @@ export default function HomePage() {
     const ticket = isTicketType(form.type);
     return (
       <form
+        onPointerDown={prepareDateLimit}
         onSubmit={onSaveEntry}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -820,7 +1330,7 @@ export default function HomePage() {
             <input
               id="loggedOn"
               type="date"
-              max={toInputDate()}
+              max={dateMax}
               value={form.loggedOn}
               onChange={(e) =>
                 setForm((f) => ({ ...f, loggedOn: e.target.value }))
@@ -829,11 +1339,15 @@ export default function HomePage() {
             />
             <p className="muted" style={{ margin: "4px 0 0" }}>
               Pick the day this work belongs to. A past date, such as 10 Aug
-              2026, files the log on that day. Set status to Done and it is
-              included when you export that daily accomplishment.
+              2026, files the log on that day.
+              {!editingId
+                ? ticket
+                  ? " A new Tasks Completed log is saved as done, so export lists it under Tasks Completed."
+                  : " Export lists this log under the heading you selected."
+                : ""}
             </p>
           </div>
-          {ticket ? (
+          {ticket && editingId ? (
             <div className="field">
               <label htmlFor="status">Status</label>
               <select
@@ -853,8 +1367,7 @@ export default function HomePage() {
                 ))}
               </select>
               <p className="muted" style={{ margin: "4px 0 0" }}>
-                Done on the accomplishment date is what the export lists under
-                Tasks Completed.
+                Done on the accomplishment date is listed under Tasks Completed.
               </p>
               {form.status !== "DONE" ? (
                 <button
@@ -919,8 +1432,11 @@ export default function HomePage() {
           <label htmlFor="title">Title</label>
           <input
             id="title"
+            className="title-upper"
             value={form.title}
-            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, title: upperTitle(e.target.value) }))
+            }
             placeholder={
               ticket ? "Fix auth middleware" : "Auth middleware fixed"
             }
@@ -989,6 +1505,278 @@ export default function HomePage() {
     );
   }
 
+  function tankFeed() {
+    const ticket = isTicketType(form.type);
+    return (
+      <div className="tank-log">
+        {widgetMode ? null : (
+          <div className="tank-side-menu" ref={tankMenuRef}>
+            <button
+              type="button"
+              className="tank-menu-btn"
+              aria-expanded={tankMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setTankMenuOpen((open) => !open)}
+            >
+              Menu
+            </button>
+            {tankMenuOpen ? (
+              <div className="tank-menu-pop" role="menu">
+                {NAV.filter((item) => item.id !== "users" || isAdmin).map(
+                  (item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitem"
+                    className={page === item.id ? "is-active" : undefined}
+                    onClick={() => {
+                      setTankMenuOpen(false);
+                      if (item.id === "logs") goLogsToday();
+                      else goPage(item.id);
+                    }}
+                  >
+                    {item.label}
+                    {item.id === "dashboard" && openTickets.length > 0 ? (
+                      <span className="desk-count">{openTickets.length}</span>
+                    ) : null}
+                  </button>
+                )
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tank-menu-signout"
+                  onClick={() => signOut({ callbackUrl: "/login" })}
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )}
+        <div className="tank-log-head">
+          <h2>Drop a log</h2>
+          <p>It falls in the tank and your fish eats it.</p>
+        </div>
+        {projects.length === 0 ? (
+          <p className="muted">Tasks Completed logs need a project first.</p>
+        ) : null}
+        <form
+          className="tank-log-form"
+          onPointerDown={prepareDateLimit}
+          onSubmit={onSaveEntry}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            const target = e.target as HTMLElement;
+            if (target.tagName === "TEXTAREA") {
+              if (e.shiftKey) return;
+              e.preventDefault();
+              if (!saving) e.currentTarget.requestSubmit();
+              return;
+            }
+            if (target.tagName === "INPUT") {
+              e.preventDefault();
+              if (!saving) e.currentTarget.requestSubmit();
+            }
+          }}
+        >
+          <div className="tank-log-row">
+            <div className="field">
+              <label htmlFor="tank-loggedOn">Date</label>
+              <input
+                id="tank-loggedOn"
+                type="date"
+                max={dateMax}
+                value={form.loggedOn}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, loggedOn: e.target.value }))
+                }
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="tank-type">Type</label>
+              <select
+                id="tank-type"
+                value={form.type}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    type: e.target.value as EntryType,
+                  }))
+                }
+              >
+                {ENTRY_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="tank-project">Project{ticket ? " *" : ""}</label>
+            <select
+              id="tank-project"
+              value={form.projectId}
+              onChange={(e) => {
+                const projectId = e.target.value;
+                setForm((f) => ({ ...f, projectId, title: "" }));
+                setTitleMenuOpen(false);
+              }}
+              required={ticket}
+            >
+              <option value="">
+                {ticket ? "Select project..." : "No project"}
+              </option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field tank-title-field">
+            <label htmlFor="tank-title">Title</label>
+            <input
+              id="tank-title"
+              className="title-upper"
+              value={form.title}
+              onChange={(e) => {
+                setForm((f) => ({
+                  ...f,
+                  title: upperTitle(e.target.value),
+                }));
+                if (form.projectId) setTitleMenuOpen(true);
+              }}
+              onFocus={() => {
+                if (form.projectId && projectTitles.length) {
+                  setTitleMenuOpen(true);
+                }
+              }}
+              onClick={() => {
+                if (form.projectId && projectTitles.length) {
+                  setTitleMenuOpen(true);
+                }
+              }}
+              onBlur={() => {
+                window.setTimeout(() => setTitleMenuOpen(false), 120);
+              }}
+              placeholder={
+                form.projectId
+                  ? projectTitles.length
+                    ? "Type or pick a title"
+                    : "Type a title"
+                  : ticket
+                    ? "Pick a project first"
+                    : "Fix auth middleware"
+              }
+              required={!ticket || Boolean(form.projectId)}
+              disabled={ticket && !form.projectId}
+              autoComplete="off"
+              role="combobox"
+              aria-expanded={titleMenuOpen}
+              aria-controls="tank-title-list"
+              aria-autocomplete="list"
+            />
+            {titleMenuOpen &&
+            form.projectId &&
+            tankTitleSuggestions.length > 0 ? (
+              <ul
+                id="tank-title-list"
+                className="tank-title-suggest"
+                role="listbox"
+              >
+                {tankTitleSuggestions.map((title) => (
+                  <li key={title} role="option">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setForm((f) => ({ ...f, title }));
+                        setTitleMenuOpen(false);
+                      }}
+                    >
+                      {title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <div className="field">
+            <label htmlFor="tank-body">Notes</label>
+            <textarea
+              id="tank-body"
+              value={form.body}
+              onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
+              placeholder="What you finished"
+              required
+            />
+          </div>
+          <button className="btn tank-feed-save" type="submit" disabled={saving}>
+            {saving ? "Saving..." : "Drop log"}
+          </button>
+        </form>
+        <div
+          className="tank-export"
+          onPointerDown={(event) => applyDateMax(event.currentTarget)}
+          onFocusCapture={(event) => applyDateMax(event.currentTarget)}
+        >
+          <div className="tank-log-row">
+            <div className="field">
+              <label htmlFor="tank-export-from">Export from</label>
+              <input
+                id="tank-export-from"
+                type="date"
+                max={dateMax}
+                value={tankExportFrom}
+                onChange={(e) => onTankExportFromChange(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="tank-export-to">Export to</label>
+              <input
+                id="tank-export-to"
+                type="date"
+                max={dateMax}
+                value={tankExportTo}
+                onChange={(e) => onTankExportToChange(e.target.value)}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn tank-export-btn"
+            disabled={tankCatch || !tankExportFrom || !tankExportTo}
+            onClick={() => void exportFromTank()}
+          >
+            {tankCatch
+              ? "Reeling..."
+              : tankExportFrom &&
+                  tankExportTo &&
+                  tankExportFrom !== tankExportTo
+                ? "Export range .txt"
+                : "Export .txt"}
+          </button>
+        </div>
+        <div className="tank-log-links">
+          {projects.length === 0 ? (
+            <button type="button" onClick={() => goPage("projects")}>
+              Add project
+            </button>
+          ) : null}
+          <button type="button" onClick={() => goPage("capture")}>
+            Full form
+          </button>
+          <button type="button" onClick={goLogsToday}>
+            Today’s logs
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <AdminFrame
       widgetMode={widgetMode}
@@ -996,21 +1784,42 @@ export default function HomePage() {
       title={pageTitle}
       email={session?.user?.email}
       openCount={openTickets.length}
+      isAdmin={isAdmin}
       onNavigate={(next) => {
         if (next === "logs") goLogsToday();
         else goPage(next);
       }}
       onSearch={(value) => {
+        setViewingUser(null);
         setQuery(value);
         setDateFrom("");
         setDateTo("");
         setTypeFilter("");
         setProjectFilter("");
-        goPage("logs");
+        setPage("logs");
       }}
       onSignOut={() => signOut({ callbackUrl: "/login" })}
     >
         {error ? <div className="error">{error}</div> : null}
+        {viewingOtherUser && page === "logs" ? (
+          <div className="claim-banner">
+            <p>
+              Viewing logs for{" "}
+              <strong>
+                {viewingUser?.name?.trim() || viewingUser?.email}
+              </strong>
+              {viewingUser?.name?.trim() ? ` (${viewingUser.email})` : ""}.
+              Read-only — you can consolidate and export.
+            </p>
+            <button
+              type="button"
+              className="btn btn--tiny"
+              onClick={exitViewingUser}
+            >
+              Back to Users
+            </button>
+          </div>
+        ) : null}
         {unassigned.projects + unassigned.entries > 0 ? (
           <div className="claim-banner">
             <p>
@@ -1050,294 +1859,72 @@ export default function HomePage() {
         ) : null}
 
         {page === "dashboard" ? (
-          <div className="workly">
-            <section className="workly-card workly-new">
-              <div className="workly-art">
-                <button
-                  type="button"
-                  className="workly-tile"
-                  onClick={goLogsToday}
-                >
-                  <span>Today</span>
-                  <strong>
-                    {new Date().toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </strong>
-                  <em>
-                    {doneToday.length} finished
-                  </em>
-                </button>
-                <button
-                  type="button"
-                  className="workly-tile"
-                  onClick={() =>
-                    nextOpen ? openView(nextOpen) : goPage("capture")
-                  }
-                >
-                  <span>Open</span>
-                  <strong>{nextOpen?.title || "No open log"}</strong>
-                </button>
-                <button
-                  type="button"
-                  className="workly-tile"
-                  onClick={() =>
-                    latestDone ? openView(latestDone) : goLogsToday()
-                  }
-                >
-                  <span>Done</span>
-                  <strong>{latestDone?.title || "Nothing yet"}</strong>
-                </button>
-              </div>
-              <h2>New log</h2>
-              <p>
-                File the work for a project. Done logs land in today&apos;s
-                accomplishment.
-              </p>
-              <div className="workly-stats">
-                <div>
-                  <b>{openTickets.length}</b>
-                  <span>Open</span>
-                </div>
-                <div>
-                  <b>{inProgressCount}</b>
-                  <span>Active</span>
-                </div>
-                <div>
-                  <b>{doneToday.length}</b>
-                  <span>Done</span>
-                </div>
-                <div>
-                  <b>{projects.length}</b>
-                  <span>Projects</span>
-                </div>
-              </div>
-              <div className="workly-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => goPage("capture")}
-                >
-                  + New log
-                </button>
-                <button
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={goLogsToday}
-                >
-                  Logs
-                </button>
-              </div>
-            </section>
-            <div className="workly-stack">
-              <section className="workly-card workly-mini">
-                <p className="muted">Last 7 days</p>
-                <h3>{entries.length} logs</h3>
-                <button
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={() => goPage("analytics")}
-                >
-                  Analytics
-                </button>
-              </section>
-              <section className="workly-card workly-mini">
-                <p className="muted">Scratch paper</p>
-                <h3>Quick notes</h3>
-                <button
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={() => goPage("scratch")}
-                >
-                  Open
-                </button>
-              </section>
-            </div>
-
-            <section className="workly-card workly-tasks">
-              <div className="section-head">
-                <h2>Open logs</h2>
-                <span className="muted">{openTickets.length} total</span>
-              </div>
-              {openTickets.length === 0 ? (
-                <p className="empty">No open logs. Add one to start the board.</p>
-              ) : (
-                <div className="ticket-list">
-                  {openTickets.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="ticket-row"
-                      data-status={entry.status || "OPEN"}
-                    >
-                      <button
-                        type="button"
-                        className="ticket-row__main"
-                        onClick={() => openView(entry)}
-                      >
-                        <strong>{entry.title}</strong>
-                        <p>{entry.body}</p>
-                        <div className="meta">
-                          {entry.project ? (
-                            <span className="chip">{entry.project.name}</span>
-                          ) : null}
-                          <span className={statusChipClass(entry.status)}>
-                            {statusMeta(entry.status)?.label || "Open"}
-                          </span>
-                        </div>
-                      </button>
-                      <div className="ticket-row__actions">
-                        {ticketStatusActions(entry)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="workly-card workly-done">
-              <div className="section-head">
-                <h2>Done today</h2>
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={exportTodayAccomplishment}
-                  disabled={loading || doneToday.length === 0}
-                >
-                  Export
-                </button>
-              </div>
-              {loading ? (
-                <p className="empty">Loading...</p>
-              ) : doneToday.length === 0 ? (
-                <p className="empty">Nothing finished today yet.</p>
-              ) : (
-                <div className="entry-list">
-                  {doneToday.map(renderEntryCard)}
-                </div>
-              )}
-            </section>
-
-            <section className="workly-card workly-side">
-              <div className="section-head">
-                <h2>Projects</h2>
-                <button
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={() => goPage("projects")}
-                >
-                  All
-                </button>
-              </div>
-              {projects.length === 0 ? (
-                <p className="empty">No projects yet.</p>
-              ) : (
-                <ul className="workly-people">
-                  {projects.slice(0, 6).map((project) => (
-                    <li key={project.id}>
-                      <span className="desk-avatar">
-                        {project.name.slice(0, 2).toUpperCase()}
-                      </span>
-                      <span>{project.name}</span>
-                      <span className="muted">
-                        {project._count?.entries ?? 0}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <button
-                className="btn"
-                type="button"
-                onClick={() => goPage("projects")}
-              >
-                + Project
-              </button>
-            </section>
-
-            <section className="workly-card workly-recent">
-              <div className="section-head">
-                <h2>Recent logs</h2>
-                <span className="muted">{entries.length} in 7 days</span>
-              </div>
-              {entries.length === 0 ? (
-                <p className="empty">No logs in the last 7 days.</p>
-              ) : (
-                <div className="workly-table-wrap">
-                  <table className="workly-table">
-                    <thead>
-                      <tr>
-                        <th>Project</th>
-                        <th>Title</th>
-                        <th>Date</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {entries.slice(0, 8).map((entry) => (
-                        <tr key={entry.id} onClick={() => openView(entry)}>
-                          <td>{entry.project?.name || "No project"}</td>
-                          <td>{entry.title}</td>
-                          <td>{formatDate(entry.createdAt)}</td>
-                          <td>
-                            {entry.status ? (
-                              <span className={statusChipClass(entry.status)}>
-                                {statusMeta(entry.status)?.label || "Open"}
-                              </span>
-                            ) : (
-                              <span className="chip">
-                                {typeMeta(entry.type).label}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-
-            <section className="workly-card workly-perf">
-              <div className="section-head">
-                <h2>This week</h2>
-                <button
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={() => goPage("analytics")}
-                >
-                  Charts
-                </button>
-              </div>
-              <svg
-                className="workly-chart"
-                viewBox="0 0 260 120"
-                role="img"
-                aria-label="Logs over the last 7 days"
-              >
-                <polyline
-                  points={weekPoints
-                    .map((point, index) => {
-                      const max = Math.max(
-                        1,
-                        ...weekPoints.map((item) => item.count)
-                      );
-                      const x = (index / 6) * 250 + 5;
-                      const y = 108 - (point.count / max) * 90;
-                      return `${x},${y}`;
-                    })
-                    .join(" ")}
-                />
-              </svg>
-              <div className="workly-legend">
-                {weekPoints.map((point) => (
-                  <span key={point.key}>
-                    {point.label} {point.count}
-                  </span>
-                ))}
-              </div>
-            </section>
-          </div>
+          <FishTank
+            userKey={fishKey}
+            displayName={
+              session?.user?.email?.split("@")[0] || "Your fish"
+            }
+            eatenLogs={Math.max(
+              0,
+              logTotal -
+                tankFood.filter((item) => item.ownerId === fishKey).length
+            )}
+            lastFedAt={lastFedAt}
+            selectedTier={
+              tankMates.find((mate) => mate.id === session?.user?.id)?.fishTier ??
+              null
+            }
+            selectedLine={
+              tankMates.find((mate) => mate.id === session?.user?.id)?.fishLine ??
+              "classic"
+            }
+            onSelectLine={(line) => {
+              const id = session?.user?.id;
+              if (id) {
+                setTankMates((list) =>
+                  list.map((mate) =>
+                    mate.id === id
+                      ? { ...mate, fishLine: line, fishTier: null }
+                      : mate
+                  )
+                );
+              }
+              void apiFetch("/api/tank", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ line }),
+              }).then((res) => {
+                if (!res.ok) void loadTankMates();
+              });
+            }}
+            onSelectFish={(tier, line) => {
+              const id = session?.user?.id;
+              if (id) {
+                setTankMates((list) =>
+                  list.map((mate) =>
+                    mate.id === id ? { ...mate, fishTier: tier, fishLine: line } : mate
+                  )
+                );
+              }
+              void apiFetch("/api/tank", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tier, line }),
+              }).then((res) => {
+                if (!res.ok) void loadTankMates();
+              });
+            }}
+            mates={tankMates.filter((mate) => mate.id !== session?.user?.id)}
+            pellets={tankFood}
+            notices={notices}
+            catching={tankCatch}
+            catchingMates={remoteCatches}
+            onEat={(id) =>
+              setTankFood((list) => list.filter((item) => item.id !== id))
+            }
+          >
+            {tankFeed()}
+          </FishTank>
         ) : null}
 
         {page === "capture" ? (
@@ -1417,6 +2004,68 @@ export default function HomePage() {
           </>
         ) : null}
 
+        {page === "users" && isAdmin ? (
+          <>
+            {!widgetMode ? (
+              <header className="page-hero">
+                <div className="page-hero-text">
+                  <h2>{pageTitle}</h2>
+                  <p className="muted">{pageSub}</p>
+                </div>
+              </header>
+            ) : null}
+            <section className="section panel">
+              <div className="section-head">
+                <h3>All users</h3>
+                <span className="muted">{adminUsers.length} accounts</span>
+              </div>
+              {loading ? (
+                <p className="empty">Loading...</p>
+              ) : adminUsers.length === 0 ? (
+                <p className="empty">No users found.</p>
+              ) : (
+                <div className="users-list">
+                  {adminUsers.map((user) => {
+                    const label =
+                      user.name?.trim() || user.email.split("@")[0] || user.email;
+                    return (
+                      <article key={user.id} className="users-row">
+                        <div className="users-row-main">
+                          <strong>{label}</strong>
+                          <span className="muted">{user.email}</span>
+                          <div className="meta">
+                            <span className="chip">
+                              {user.role === "admin" ? "admin" : "user"}
+                            </span>
+                            <span className="chip">
+                              {user.logCount}{" "}
+                              {user.logCount === 1 ? "log" : "logs"}
+                            </span>
+                            {user.latestAt ? (
+                              <span className="muted">
+                                Last {formatDate(user.latestAt)}
+                              </span>
+                            ) : (
+                              <span className="muted">No activity</span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          className="btn"
+                          type="button"
+                          onClick={() => openUserLogs(user)}
+                        >
+                          View logs
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        ) : null}
+
         {page === "logs" ? (
           <>
             {!widgetMode ? (
@@ -1429,7 +2078,16 @@ export default function HomePage() {
                   <button
                     className="btn btn--ghost"
                     type="button"
-                    onClick={goLogsToday}
+                    onClick={() => {
+                      if (viewingOtherUser && viewingUser) {
+                        const day = toInputDate();
+                        setDateFrom(day);
+                        setDateTo(day);
+                        setPage("logs");
+                      } else {
+                        goLogsToday();
+                      }
+                    }}
                   >
                     Today
                   </button>
@@ -1456,13 +2114,15 @@ export default function HomePage() {
                   >
                     {preparingReport ? "Opening..." : "Consolidated"}
                   </button>
-                  <button
-                    className="btn"
-                    type="button"
-                    onClick={() => goPage("capture")}
-                  >
-                    New log
-                  </button>
+                  {!viewingOtherUser ? (
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => goPage("capture")}
+                    >
+                      New log
+                    </button>
+                  ) : null}
                 </div>
               </header>
             ) : null}
@@ -1473,9 +2133,9 @@ export default function HomePage() {
                 <span className="muted">{entries.length} entries</span>
               </div>
               <p className="muted">
-                Consolidated opens a preview of all your done logs. Pick a
-                format, then export the Word file. A week with no work is
-                included in a neighboring week that has work.
+                {viewingOtherUser
+                  ? `Consolidated opens a preview of ${viewingUserLabel}'s done logs. Pick a format, then export the Word file.`
+                  : "Consolidated opens a preview of all your done logs. Pick a format, then export the Word file. A week with no work is included in a neighboring week that has work."}
               </p>
               {widgetMode ? (
                 <div className="btn-row">
@@ -1512,7 +2172,9 @@ export default function HomePage() {
                   <input
                     value={exportName}
                     onChange={(e) => setExportName(e.target.value)}
-                    placeholder="Your name"
+                    placeholder={
+                      nameColumnDefault || "Type a name for the export"
+                    }
                   />
                 </label>
                 <label className="field">
@@ -1537,20 +2199,22 @@ export default function HomePage() {
                     ))}
                   </select>
                 </label>
-                <label className="field">
-                  <span>Project</span>
-                  <select
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                  >
-                    <option value="">All projects</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {!viewingOtherUser ? (
+                  <label className="field">
+                    <span>Project</span>
+                    <select
+                      value={projectFilter}
+                      onChange={(e) => setProjectFilter(e.target.value)}
+                    >
+                      <option value="">All projects</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 {dateFrom || dateTo ? (
                   <div className="field">
                     <span aria-hidden="true">&nbsp;</span>
@@ -1670,7 +2334,7 @@ export default function HomePage() {
       {reportWeeks ? (
         <ConsolidatedFormatModal
           weeks={reportWeeks}
-          personName={exportName.trim() || session?.user?.name?.trim() || ""}
+          personName={exportName.trim()}
           onClose={() => setReportWeeks(null)}
           onExport={exportChosenFormat}
         />
@@ -1741,14 +2405,16 @@ export default function HomePage() {
             </div>
 
             <div className="btn-row">
-              <button
-                className="btn"
-                type="button"
-                onClick={() => startEdit(viewingEntry)}
-              >
-                Edit
-              </button>
-              {ticketStatusActions(viewingEntry)}
+              {!viewingOtherUser ? (
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => startEdit(viewingEntry)}
+                >
+                  Edit
+                </button>
+              ) : null}
+              {!viewingOtherUser ? ticketStatusActions(viewingEntry) : null}
               {isCodeType(viewingEntry.type) ? (
                 <button
                   className="btn btn--ghost"

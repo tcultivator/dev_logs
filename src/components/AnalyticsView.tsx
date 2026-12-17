@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
 import {
   ENTRY_TYPES,
   EntryType,
@@ -27,18 +27,43 @@ const PRESETS = [
   { id: "7", days: 7, label: "7 days" },
   { id: "30", days: 30, label: "30 days" },
   { id: "90", days: 90, label: "90 days" },
+  { id: "month", days: 0, label: "This month" },
 ];
 
 const STATUS_COLOR: Record<TicketStatus, string> = {
-  OPEN: "#f15a24",
-  IN_PROGRESS: "#6f8cff",
-  DONE: "#15803d",
+  OPEN: "#ff9b73",
+  IN_PROGRESS: "#8b7cff",
+  DONE: "#b6e7a0",
 };
+
+const TYPE_COLOR: Record<EntryType, string> = {
+  TASKS: "#8b7cff",
+  ISSUES: "#ff9b73",
+  NEXT: "#7dd3fc",
+  TIME: "#c4b5fd",
+  PROGRESS: "#b6e7a0",
+  REMARKS: "#e7c15a",
+};
+
+const PROJECT_COLORS = ["#8b7cff", "#7dd3fc", "#b6e7a0", "#e7c15a", "#ff9b73", "#f0abfc"];
 
 function daysAgoInput(days: number) {
   const date = new Date();
   date.setDate(date.getDate() - days);
   return toInputDate(date);
+}
+
+function startOfMonthInput() {
+  const date = new Date();
+  date.setDate(1);
+  return toInputDate(date);
+}
+
+function prettyDate(iso: string) {
+  return parseInputDate(iso).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
 }
 
 function eachDay(from: string, to: string) {
@@ -80,6 +105,7 @@ function buildSeries(entries: Entry[], from: string, to: string) {
       points: days.map((day) => ({
         key: day,
         label: shortLabel(day),
+        full: prettyDate(day),
         value: counts.get(day) || 0,
       })),
     };
@@ -95,58 +121,250 @@ function buildSeries(entries: Entry[], from: string, to: string) {
     points: [...weeks.entries()].map(([key, value]) => ({
       key,
       label: shortLabel(key),
+      full: prettyDate(key),
       value,
     })),
   };
 }
 
-function ColumnChart({
+function axisMax(value: number) {
+  if (value <= 5) return Math.max(1, value);
+  const exp = 10 ** Math.floor(Math.log10(value));
+  const fraction = value / exp;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  return nice * exp;
+}
+
+function tickText(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function AreaChart({
   points,
+  weekly,
 }: {
-  points: { key: string; label: string; value: number }[];
+  points: { key: string; label: string; full: string; value: number }[];
+  weekly: boolean;
 }) {
-  const max = Math.max(1, ...points.map((point) => point.value));
+  const fillId = useId().replace(/:/g, "");
+  const [hover, setHover] = useState<number | null>(null);
+  const peakIndex = points.reduce(
+    (best, point, index, all) => (point.value >= all[best].value ? index : best),
+    0
+  );
+  const active = hover ?? (points.length ? peakIndex : null);
+  const width = 720;
+  const height = 248;
+  const pad = { top: 18, right: 16, bottom: 32, left: 36 };
+  const innerW = width - pad.left - pad.right;
+  const innerH = height - pad.top - pad.bottom;
+  const yMax = axisMax(Math.max(0, ...points.map((point) => point.value)));
   const step = Math.max(1, Math.ceil(points.length / 6));
+
+  function xAt(index: number) {
+    if (points.length <= 1) return pad.left + innerW / 2;
+    return pad.left + (index / (points.length - 1)) * innerW;
+  }
+
+  function yAt(value: number) {
+    return pad.top + innerH - (value / yMax) * innerH;
+  }
+
+  const coords = points.map((point, index) => ({
+    x: xAt(index),
+    y: yAt(point.value),
+  }));
+  const line = coords
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(1)},${point.y.toFixed(1)}`)
+    .join(" ");
+  const baseline = yAt(0).toFixed(1);
+  const area =
+    coords.length > 0
+      ? `${line} L${coords[coords.length - 1].x.toFixed(1)},${baseline} L${coords[0].x.toFixed(1)},${baseline} Z`
+      : "";
+  const ticks = [yMax, yMax / 2, 0];
+  const hovered = active == null ? null : points[active];
+
+  function hoverAt(event: MouseEvent<SVGSVGElement>) {
+    if (!points.length) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * width;
+    if (points.length === 1) {
+      setHover(0);
+      return;
+    }
+    const ratio = (x - pad.left) / innerW;
+    setHover(Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))));
+  }
+
   return (
-    <div>
-      <div className="columns" role="img" aria-label="Logs over time">
-        {points.map((point) => (
-          <div key={point.key} className="column" title={`${point.label}: ${point.value}`}>
-            <div
-              className="column-bar"
-              style={{
-                height:
-                  point.value === 0
-                    ? "0%"
-                    : `${Math.max(8, (point.value / max) * 100)}%`,
-              }}
+    <div className="area-chart">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Logs over time"
+        onPointerMove={hoverAt}
+        onPointerLeave={() => setHover(null)}
+      >
+        <defs>
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#8b7cff" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#8b7cff" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line
+              x1={pad.left}
+              x2={width - pad.right}
+              y1={yAt(tick)}
+              y2={yAt(tick)}
+              className="area-grid"
             />
-          </div>
+            <text x={pad.left - 8} y={yAt(tick) + 4} className="area-tick" textAnchor="end">
+              {tickText(tick)}
+            </text>
+          </g>
         ))}
-      </div>
-      <div className="column-axis">
+        {area ? <path d={area} fill={`url(#${fillId})`} /> : null}
+        {line ? <path d={line} className="area-line" /> : null}
+        {active != null && coords[active] ? (
+          <g>
+            <line
+              x1={coords[active].x}
+              x2={coords[active].x}
+              y1={pad.top}
+              y2={pad.top + innerH}
+              className="area-guide"
+            />
+            <circle cx={coords[active].x} cy={coords[active].y} r="5" className="area-dot" />
+          </g>
+        ) : null}
         {points.map((point, index) => {
-          const show =
-            index === 0 ||
-            index === points.length - 1 ||
-            index % step === 0;
-          return <span key={point.key}>{show ? point.label : ""}</span>;
+          const show = index === 0 || index === points.length - 1 || index % step === 0;
+          if (!show) return null;
+          return (
+            <text
+              key={point.key}
+              x={xAt(index)}
+              y={height - 8}
+              className="area-label"
+              textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}
+            >
+              {point.label}
+            </text>
+          );
         })}
-      </div>
+      </svg>
+      {hovered && active != null ? (
+        <div
+          className="area-tip"
+          style={{
+            left: `${Math.min(92, Math.max(8, (xAt(active) / width) * 100))}%`,
+          }}
+        >
+          <strong>{hovered.value}</strong>
+          <span>
+            {hover == null ? "Busiest · " : weekly ? "Week of " : ""}
+            {hovered.full}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Donut({
+  rows,
+  caption,
+  selected,
+  onSelect,
+}: {
+  rows: { key: string; label: string; value: number; color: string }[];
+  caption: string;
+  selected?: string;
+  onSelect?: (key: string) => void;
+}) {
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  const parts = rows.filter((row) => row.value > 0);
+  const gap = parts.length > 1 ? 3 : 0;
+  let cursor = 0;
+
+  return (
+    <div className="donut-wrap">
+      <svg className="donut" viewBox="0 0 120 120" role="img" aria-label={caption}>
+        <circle cx="60" cy="60" r={radius} className="donut-track" />
+        {parts.map((row) => {
+          const length = Math.max(0, (row.value / total) * circumference - gap);
+          const node = (
+            <circle
+              key={row.label}
+              cx="60"
+              cy="60"
+              r={radius}
+              className="donut-slice"
+              stroke={row.color}
+              strokeDasharray={`${length} ${circumference - length}`}
+              strokeDashoffset={-cursor}
+              transform="rotate(-90 60 60)"
+            />
+          );
+          cursor += length + gap;
+          return node;
+        })}
+        <text x="60" y="58" className="donut-total" textAnchor="middle">
+          {total}
+        </text>
+        <text x="60" y="74" className="donut-caption" textAnchor="middle">
+          {caption}
+        </text>
+      </svg>
+      <ul className="donut-legend">
+        {rows.map((row) => (
+          <li key={row.key} className={row.value === 0 ? "is-zero" : ""}>
+            <button
+              type="button"
+              aria-pressed={selected === row.key}
+              onClick={() => onSelect?.(row.key)}
+            >
+              <i style={{ background: row.color }} />
+              <span>{row.label}</span>
+              <b>
+                {row.value}
+                <em>{total ? ` ${Math.round((row.value / total) * 100)}%` : ""}</em>
+              </b>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
 
 function BarList({
   rows,
+  selected,
+  onSelect,
 }: {
-  rows: { label: string; value: number; color: string }[];
+  rows: { id: string; label: string; value: number; color: string }[];
+  selected?: string;
+  onSelect?: (id: string) => void;
 }) {
   const max = Math.max(1, ...rows.map((row) => row.value));
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
   return (
     <div className="bar-list">
       {rows.map((row) => (
-        <div key={row.label} className="bar-row">
+        <button
+          key={row.label}
+          type="button"
+          className="bar-row bar-hit"
+          disabled={!row.id}
+          aria-pressed={Boolean(row.id) && selected === row.id}
+          onClick={() => row.id && onSelect?.(row.id)}
+        >
           <span className="bar-label">{row.label}</span>
           <div className="bar-track" aria-hidden>
             <div
@@ -157,8 +375,11 @@ function BarList({
               }}
             />
           </div>
-          <b>{row.value}</b>
-        </div>
+          <b>
+            {row.value}
+            <em>{total ? ` ${Math.round((row.value / total) * 100)}%` : ""}</em>
+          </b>
+        </button>
       ))}
     </div>
   );
@@ -170,6 +391,7 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
   const [to, setTo] = useState(() => toInputDate());
   const [projectId, setProjectId] = useState("");
   const [type, setType] = useState("");
+  const [status, setStatus] = useState<TicketStatus | "">("");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -182,15 +404,13 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
       try {
         const params = new URLSearchParams({ from, to });
         if (projectId) params.set("projectId", projectId);
-        if (type) params.set("type", type);
         const res = await fetch(`/api/entries?${params}`);
         if (res.status === 401) {
           window.location.assign("/login");
           return;
         }
         if (res.status === 403) {
-          window.location.assign("/set-password");
-          return;
+          throw new Error("You do not have access to that.");
         }
         if (!res.ok) throw new Error("Failed to load analytics");
         const data = (await res.json()) as Entry[];
@@ -207,32 +427,51 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
     return () => {
       cancelled = true;
     };
-  }, [from, to, projectId, type]);
+  }, [from, to, projectId]);
 
-  const series = useMemo(() => buildSeries(entries, from, to), [entries, from, to]);
+  const visible = useMemo(() => {
+    return entries.filter((entry) => {
+      if (type && entry.type !== type) return false;
+      if (status && (!isTicketType(entry.type) || (entry.status || "OPEN") !== status)) {
+        return false;
+      }
+      return true;
+    });
+  }, [entries, type, status]);
+
+  const series = useMemo(() => buildSeries(visible, from, to), [visible, from, to]);
 
   const typeRows = useMemo(
     () =>
       ENTRY_TYPES.map((item) => ({
+        key: item.value,
         label: item.label,
-        value: entries.filter((entry) => entry.type === item.value).length,
-        color: item.color,
+        value: entries.filter((entry) => {
+          if (status && (!isTicketType(entry.type) || (entry.status || "OPEN") !== status)) {
+            return false;
+          }
+          return entry.type === item.value;
+        }).length,
+        color: TYPE_COLOR[item.value],
       })),
-    [entries]
+    [entries, status]
   );
 
   const statusRows = useMemo(() => {
-    const tickets = entries.filter((entry) => isTicketType(entry.type));
+    const tickets = entries.filter(
+      (entry) => isTicketType(entry.type) && (!type || entry.type === type)
+    );
     return TICKET_STATUSES.map((item) => ({
+      key: item.value,
       label: item.label,
       value: tickets.filter((entry) => (entry.status || "OPEN") === item.value).length,
       color: STATUS_COLOR[item.value],
     }));
-  }, [entries]);
+  }, [entries, type]);
 
   const projectRows = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const entry of entries) {
+    for (const entry of visible) {
       const name = entry.project?.name || "No project";
       counts.set(name, (counts.get(name) || 0) + 1);
     }
@@ -240,19 +479,22 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
     const top = sorted.slice(0, 6);
     const rest = sorted.slice(6).reduce((sum, [, count]) => sum + count, 0);
     const rows = top.map(([label, value], index) => ({
+      id: projects.find((project) => project.name === label)?.id || "",
       label,
       value,
-      color: index === 0 ? "#c01020" : "#344054",
+      color: PROJECT_COLORS[index % PROJECT_COLORS.length],
     }));
-    if (rest > 0) rows.push({ label: "Other", value: rest, color: "#98a2b3" });
+    if (rest > 0) rows.push({ id: "", label: "Other", value: rest, color: "#98a2b3" });
     return rows;
-  }, [entries]);
+  }, [visible, projects]);
 
-  const ticketCount = entries.filter((entry) => isTicketType(entry.type)).length;
-  const doneCount = statusRows.find((row) => row.label === "Done")?.value ?? 0;
-  const openCount = statusRows
-    .filter((row) => row.label !== "Done")
-    .reduce((sum, row) => sum + row.value, 0);
+  const ticketCount = statusRows.reduce((sum, row) => sum + row.value, 0);
+  const doneCount = visible.filter(
+    (entry) => isTicketType(entry.type) && (entry.status || "OPEN") === "DONE"
+  ).length;
+  const openCount = visible.filter(
+    (entry) => isTicketType(entry.type) && (entry.status || "OPEN") !== "DONE"
+  ).length;
   const activeDays = series.points.filter((point) => point.value > 0).length;
   const peak = series.points.reduce(
     (best, point) => (point.value > best.value ? point : best),
@@ -261,9 +503,28 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
 
   function applyPreset(id: string, days: number) {
     setPreset(id);
-    setFrom(daysAgoInput(days - 1));
+    setFrom(id === "month" ? startOfMonthInput() : daysAgoInput(days - 1));
     setTo(toInputDate());
   }
+
+  function toggle(current: string, next: string, set: (value: string) => void) {
+    set(current === next ? "" : next);
+  }
+
+  function pickStatus(key: string) {
+    setStatus((current) => (current === key ? "" : (key as TicketStatus)));
+  }
+
+  function clearFilters() {
+    setProjectId("");
+    setType("");
+    setStatus("");
+  }
+
+  const projectName = projects.find((project) => project.id === projectId)?.name;
+  const typeName = ENTRY_TYPES.find((item) => item.value === type)?.label;
+  const statusName = TICKET_STATUSES.find((item) => item.value === status)?.label;
+  const hasFilters = Boolean(projectId || type || status);
 
   function onFrom(value: string) {
     setPreset("custom");
@@ -278,11 +539,11 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
   }
 
   return (
-    <>
+    <div className="analytics">
       <header className="page-hero">
         <div className="page-hero-text">
           <h1>Analytics</h1>
-          <p>Logs created in the selected range, split by day, type, status, and project.</p>
+          <p>See when logs were added, then narrow them by project, type, or status.</p>
         </div>
       </header>
 
@@ -298,6 +559,9 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
               {item.label}
             </button>
           ))}
+          <span className="analytics-range">
+            {prettyDate(from)} – {prettyDate(to)}
+          </span>
         </div>
         <div className="filters">
           <label className="field">
@@ -334,86 +598,150 @@ export default function AnalyticsView({ projects }: { projects: Project[] }) {
             </select>
           </label>
         </div>
+        {hasFilters ? (
+          <div className="filter-chips">
+            {projectName ? (
+              <button type="button" className="filter-chip" onClick={() => setProjectId("")}>
+                Project: {projectName} ×
+              </button>
+            ) : null}
+            {typeName ? (
+              <button type="button" className="filter-chip" onClick={() => setType("")}>
+                Type: {typeName} ×
+              </button>
+            ) : null}
+            {statusName ? (
+              <button type="button" className="filter-chip" onClick={() => setStatus("")}>
+                Status: {statusName} ×
+              </button>
+            ) : null}
+            <button type="button" className="filter-chip filter-chip--clear" onClick={clearFilters}>
+              Clear
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {error ? <div className="error">{error}</div> : null}
 
       <div className="metric-row">
         <div className="metric">
-          <b>{entries.length}</b>
-          <span>Logs</span>
-        </div>
-        <div className="metric">
-          <b>{ticketCount}</b>
-          <span>Work logs</span>
+          <b>{visible.length}</b>
+          <span>Logs in this view</span>
         </div>
         <div className="metric">
           <b>{doneCount}</b>
-          <span>Done · {openCount} still open</span>
+          <span>Finished</span>
         </div>
         <div className="metric">
-          <b>{activeDays}</b>
-          <span>{series.weekly ? "Active weeks" : "Active days"}</span>
+          <b>{openCount}</b>
+          <span>Still open</span>
+        </div>
+        <div className="metric">
+          <b>{peak.value}</b>
+          <span>
+            Busiest {series.weekly ? "week" : "day"}
+            {peak.value ? ` · ${prettyDate(peak.key)}` : ""}
+          </span>
         </div>
       </div>
 
       {loading && entries.length === 0 ? (
-        <p className="empty">Loading charts...</p>
-      ) : entries.length === 0 ? (
-        <p className="empty">No logs in this range.</p>
+        <p className="empty">Loading your logs…</p>
+      ) : visible.length === 0 ? (
+        <div className="empty analytics-empty">
+          <p>
+            {entries.length === 0
+              ? `No logs from ${prettyDate(from)} to ${prettyDate(to)}.`
+              : "Nothing matches these filters."}
+          </p>
+          <div className="btn-row">
+            {entries.length === 0 ? (
+              <button type="button" className="btn" onClick={() => applyPreset("90", 90)}>
+                Show the last 90 days
+              </button>
+            ) : null}
+            {hasFilters ? (
+              <button type="button" className="btn btn--ghost" onClick={clearFilters}>
+                Clear filters
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : (
         <>
           <section className="section panel">
             <div className="section-head">
-              <h2>Activity</h2>
-              <span className="muted">
-                {series.weekly ? "Grouped by week. " : ""}
-                {loading ? "Updating… " : ""}
-                Peak {peak.label} · {peak.value}
-              </span>
+              <div>
+                <h2>Activity</h2>
+                <p className="chart-note">
+                  {series.weekly
+                    ? "A long range is grouped by week. "
+                    : "Each point is one day. "}
+                  Move across the line to read a count. The marker starts on the busiest{" "}
+                  {series.weekly ? "week" : "day"}.
+                  {loading ? " Updating…" : ""}
+                  {activeDays
+                    ? ` ${activeDays} ${series.weekly ? "weeks" : "days"} have logs.`
+                    : ""}
+                </p>
+              </div>
             </div>
-            <ColumnChart points={series.points} />
+            <AreaChart points={series.points} weekly={series.weekly} />
           </section>
 
           <div className="chart-grid">
             <section className="section panel">
               <div className="section-head">
-                <h2>By type</h2>
+                <div>
+                  <h2>By type</h2>
+                  <p className="chart-note">Click a type to focus the page on it.</p>
+                </div>
               </div>
-              <BarList rows={typeRows} />
+              <Donut
+                rows={typeRows}
+                caption="Logs"
+                selected={type}
+                onSelect={(key) => toggle(type, key, setType)}
+              />
             </section>
             <section className="section panel">
               <div className="section-head">
-                <h2>Log status</h2>
-                <span className="muted">{ticketCount} logs</span>
+                <div>
+                  <h2>Log status</h2>
+                  <p className="chart-note">
+                    {ticketCount} work logs. Click a status to focus the other charts.
+                  </p>
+                </div>
               </div>
-              <div className="stack" aria-hidden>
-                {statusRows.map((row) => (
-                  <div
-                    key={row.label}
-                    style={{
-                      width: `${ticketCount ? (row.value / ticketCount) * 100 : 0}%`,
-                      background: row.color,
-                    }}
-                  />
-                ))}
-              </div>
-              <BarList rows={statusRows} />
+              <Donut
+                rows={statusRows}
+                caption="Status"
+                selected={status}
+                onSelect={pickStatus}
+              />
             </section>
           </div>
 
           <section className="section panel">
             <div className="section-head">
-              <h2>By project</h2>
+              <div>
+                <h2>By project</h2>
+                <p className="chart-note">Click a project to show only that one.</p>
+              </div>
             </div>
             {projectRows.length === 0 ? (
               <p className="empty">No project data.</p>
             ) : (
-              <BarList rows={projectRows} />
+              <BarList
+                rows={projectRows}
+                selected={projectId}
+                onSelect={(id) => toggle(projectId, id, setProjectId)}
+              />
             )}
           </section>
         </>
       )}
-    </>
+    </div>
   );
 }

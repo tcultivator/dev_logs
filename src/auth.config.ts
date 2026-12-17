@@ -12,11 +12,13 @@ export const authConfig = {
     session({ session, token }) {
       if (session.user) {
         session.user.id = token.sub || "";
-        session.user.authType =
-          token.authType === "google" || token.authType === "gmail"
-            ? token.authType
-            : "gmail";
-        session.user.needsPassword = token.needsPassword === true;
+        session.user.role = token.role === "admin" ? "admin" : "user";
+        // users.name from login (null stays empty so export can fall back cleanly)
+        session.user.name =
+          typeof token.name === "string" ? token.name : null;
+        if (typeof token.email === "string") {
+          session.user.email = token.email;
+        }
       }
       return session;
     },
@@ -25,9 +27,7 @@ export const authConfig = {
       if (pathname.startsWith("/api/auth")) return true;
 
       const isLoggedIn = Boolean(auth?.user?.id);
-      const needsPassword = Boolean(auth?.user?.needsPassword);
       const isPublic = publicPages.has(pathname);
-      const isSetPassword = pathname === "/set-password";
 
       if (!isLoggedIn) {
         if (isPublic) return true;
@@ -37,18 +37,7 @@ export const authConfig = {
         return false;
       }
 
-      if (needsPassword) {
-        if (isSetPassword) return true;
-        if (pathname.startsWith("/api/")) {
-          return NextResponse.json(
-            { error: "Set a password before using the app" },
-            { status: 403 }
-          );
-        }
-        return NextResponse.redirect(new URL("/set-password", request.nextUrl));
-      }
-
-      if (isPublic || isSetPassword) {
+      if (isPublic) {
         return NextResponse.redirect(new URL("/", request.nextUrl));
       }
 

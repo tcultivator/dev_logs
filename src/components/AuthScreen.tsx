@@ -1,273 +1,135 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import Link from "next/link";
-import { getSession, signIn } from "next-auth/react";
+import { useEffect, useState } from "react";
+import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { loginErrorMessage } from "@/lib/login-error";
 
-type Mode = "login" | "signup";
+type SelectUser = {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "user" | "admin";
+};
 
-export default function AuthScreen({ mode }: { mode: Mode }) {
+export default function AuthScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
-  const [devCode, setDevCode] = useState("");
-  const [usePassword, setUsePassword] = useState(false);
-  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [users, setUsers] = useState<SelectUser[]>([]);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("error") === "manual_account") {
-      setError(
-        "This email already uses email-code sign-in. Google sign-in is blocked so the two logins stay separate."
-      );
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await fetch("/api/auth/users");
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          if (!cancelled) {
+            setError(
+              typeof data?.error === "string"
+                ? data.error
+                : "Could not load users."
+            );
+          }
+          return;
+        }
+        if (!cancelled) {
+          setUsers(Array.isArray(data) ? data : []);
+        }
+      } catch {
+        if (!cancelled) setError("Could not load users.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  useEffect(() => {
-    fetch("/api/auth/providers")
-      .then((res) => res.json())
-      .then((providers) => setGoogleEnabled(Boolean(providers?.google)))
-      .catch(() => setGoogleEnabled(false));
-  }, []);
-
-  async function finishSignIn(result: { error?: string | null; code?: string } | undefined) {
-    if (result?.error) {
-      setError(loginErrorMessage(result.code));
-      return;
-    }
-    const session = await getSession();
-    if (session?.user?.needsPassword) {
-      window.location.assign("/set-password");
-      return;
-    }
-    router.push("/");
-    router.refresh();
-  }
-
-  async function sendCode(e: FormEvent) {
-    e.preventDefault();
+  async function selectUser(user: SelectUser) {
     setError("");
-    setBusy(true);
+    setBusyId(user.id);
     try {
-      const res = await fetch("/api/auth/otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email,
-          purpose: mode === "signup" ? "signup" : "signin",
-        }),
+      const result = await signIn("credentials", {
+        userId: user.id,
+        redirect: false,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not send the code.");
+      if (result?.error) {
+        setError(loginErrorMessage(result.code));
         return;
       }
-      setCodeSent(true);
-      setDevCode(typeof data.devCode === "string" ? data.devCode : "");
+      router.push("/");
+      router.refresh();
     } catch {
-      setError("Could not send the code.");
+      setError("Could not switch to that user.");
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function verifyCode(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const result = await signIn("credentials", {
-        email,
-        otp: code,
-        purpose: mode === "signup" ? "signup" : "signin",
-        redirect: false,
-      });
-      await finishSignIn(result);
-    } catch {
-      setError("Could not verify that code.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function signInWithPassword(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const result = await signIn("credentials", {
-        email,
-        password,
-        redirect: false,
-      });
-      await finishSignIn(result);
-    } catch {
-      setError("Could not sign in.");
-    } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   }
 
   return (
     <main className="auth-screen">
-      <section className="auth-card">
+      <section className="auth-card auth-card-select">
         <div className="masthead-brand">
           <span className="masthead-mark" aria-hidden>
             &lt;/&gt;
           </span>
           <span>
             <strong>DevLog</strong>
-            <span>{mode === "signup" ? "Create account" : "Sign in"}</span>
+            <span>Choose who you are</span>
           </span>
         </div>
 
-        <h1>{mode === "signup" ? "Create your account" : "Welcome back"}</h1>
+        <h1>Who&apos;s logging?</h1>
         <p className="auth-lead">
-          {mode === "signup"
-            ? "Use Google, or confirm a new email with a code. A Google email that already exists cannot be signed up again this way."
-            : "Google accounts stay on Google until you set a password. Manual accounts sign in with an email code."}
+          Pick a user to continue. No email or password needed.
         </p>
 
         {error ? <div className="error">{error}</div> : null}
 
-        {googleEnabled ? (
-          <button
-            type="button"
-            className="btn btn--ghost auth-google"
-            disabled={busy}
-            onClick={() => signIn("google", { callbackUrl: "/" })}
-          >
-            Continue with Google
-          </button>
-        ) : (
+        {loading ? (
+          <p className="auth-note">Loading users…</p>
+        ) : users.length === 0 ? (
           <p className="auth-note">
-            Google sign-in needs <code>AUTH_GOOGLE_ID</code> and{" "}
-            <code>AUTH_GOOGLE_SECRET</code> in <code>.env</code>.
+            No users yet. Create one in the database, then refresh this page.
           </p>
-        )}
-
-        <div className="auth-divider">or email</div>
-
-        {mode === "login" && usePassword ? (
-          <form onSubmit={signInWithPassword}>
-            <div className="field">
-              <label htmlFor="email">Email</label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="password">Password</label>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            <p className="auth-note">
-              This is only for a Google account after you have set a password.
-              An empty password never signs you in.
-            </p>
-            <button className="btn auth-submit" type="submit" disabled={busy}>
-              {busy ? "Signing in…" : "Sign in with password"}
-            </button>
-            <button
-              type="button"
-              className="btn btn--ghost auth-submit"
-              onClick={() => {
-                setUsePassword(false);
-                setError("");
-              }}
-            >
-              Use an email code instead
-            </button>
-          </form>
         ) : (
-          <form onSubmit={codeSent ? verifyCode : sendCode}>
-            <div className="field">
-              <label htmlFor="email">Email</label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setCodeSent(false);
-                  setDevCode("");
-                }}
-                required
-              />
-            </div>
-            {codeSent ? (
-              <div className="field">
-                <label htmlFor="code">6-digit code</label>
-                <input
-                  id="code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  required
-                />
-              </div>
-            ) : null}
-            {devCode ? (
-              <p className="auth-note">
-                Email is not configured, so this local code is{" "}
-                <strong>{devCode}</strong>. Add Gmail SMTP in <code>.env</code>{" "}
-                to send it for real. Sending through Gmail is free.
-              </p>
-            ) : null}
-            <button className="btn auth-submit" type="submit" disabled={busy}>
-              {busy
-                ? "Please wait…"
-                : codeSent
-                  ? mode === "signup"
-                    ? "Create account"
-                    : "Sign in"
-                  : "Send code"}
-            </button>
-            {mode === "login" ? (
-              <button
-                type="button"
-                className="btn btn--ghost auth-submit"
-                onClick={() => {
-                  setUsePassword(true);
-                  setError("");
-                }}
-              >
-                Sign in with password
-              </button>
-            ) : null}
-          </form>
+          <ul className="user-select-list">
+            {users.map((user) => {
+              const label = user.name?.trim() || user.email;
+              const busy = busyId === user.id;
+              return (
+                <li key={user.id}>
+                  <button
+                    type="button"
+                    className="user-select-item"
+                    disabled={busyId !== null}
+                    onClick={() => void selectUser(user)}
+                  >
+                    <span className="user-select-avatar" aria-hidden>
+                      {label.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="user-select-copy">
+                      <strong>{label}</strong>
+                      {user.name?.trim() ? <span>{user.email}</span> : null}
+                    </span>
+                    <span className="user-select-meta">
+                      {busy ? "Opening…" : user.role === "admin" ? "Admin" : "Continue"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
-
-        <p className="auth-switch">
-          {mode === "signup" ? (
-            <>
-              Already have an account? <Link href="/login">Sign in</Link>
-            </>
-          ) : (
-            <>
-              New here? <Link href="/signup">Create an account</Link>
-            </>
-          )}
-        </p>
       </section>
     </main>
   );

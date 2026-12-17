@@ -11,7 +11,14 @@ import {
   parseLoggedOn,
   startOfDay,
 } from "@/lib/entries";
-import { createEntry, listEntries } from "@/lib/models";
+import { feederName } from "@/lib/tank-live";
+import { emitTankFeed } from "@/lib/tank-live-server";
+import {
+  countEntries,
+  createEntry,
+  listEntries,
+  listProjectTitles,
+} from "@/lib/models";
 import { requireUser } from "@/lib/session";
 
 export async function GET(request: Request) {
@@ -22,6 +29,33 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
+    const scopedUserId = searchParams.get("userId")?.trim() || "";
+    if (scopedUserId && scopedUserId !== user.id) {
+      if (user.role !== "admin") {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
+    const targetUserId = scopedUserId || user.id;
+
+    if (searchParams.get("count") === "1") {
+      const scope = searchParams.get("scope");
+      const stats = await countEntries(
+        targetUserId,
+        scope === "today" ? { day: "today" } : undefined
+      );
+      return NextResponse.json(stats);
+    }
+    if (searchParams.get("titles") === "1") {
+      const projectId = searchParams.get("projectId")?.trim() || "";
+      if (!projectId) {
+        return NextResponse.json(
+          { error: "projectId is required for titles" },
+          { status: 400 }
+        );
+      }
+      const titles = await listProjectTitles(targetUserId, projectId);
+      return NextResponse.json({ titles });
+    }
     const q = searchParams.get("q")?.trim() || undefined;
     const typeParam = searchParams.get("type");
     const statusParam = searchParams.get("status");
@@ -72,7 +106,7 @@ export async function GET(request: Request) {
     }
 
     const entries = await listEntries({
-      userId: user.id,
+      userId: targetUserId,
       q,
       type,
       status,
@@ -107,7 +141,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const title = String(body.title || "").trim();
+    const title = String(body.title || "").trim().toUpperCase();
     const content = String(body.body || "").trim();
     const type = (body.type as EntryType) || DEFAULT_ENTRY_TYPE;
     const tags = body.tags ? String(body.tags).trim() : null;
@@ -150,6 +184,14 @@ export async function POST(request: Request) {
       projectId,
       status,
       loggedOn: loggedOnResult?.ok ? loggedOnResult.date : null,
+    });
+    const stats = await countEntries(user.id, { day: "today" });
+    await emitTankFeed({
+      id: entry.id,
+      title: entry.title,
+      userId: user.id,
+      name: feederName(user),
+      logs: stats.total,
     });
 
     return NextResponse.json(entry, { status: 201 });
