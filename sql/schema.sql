@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS `users` (
   `image` TEXT NULL,
   `password_hash` VARCHAR(255) NULL,
   `auth_type` ENUM('google', 'gmail') NOT NULL,
+  `role` ENUM('user','admin') NOT NULL DEFAULT 'user',
+  `fish_tier` TINYINT UNSIGNED NULL,
+  `fish_line` VARCHAR(16) NULL,
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
@@ -54,11 +57,12 @@ CREATE TABLE IF NOT EXISTS `entries` (
   `title` VARCHAR(255) NOT NULL,
   `body` LONGTEXT NOT NULL,
   `type` ENUM(
-    'TICKET',
-    'LEARNING',
-    'DB_CHANGE',
-    'SQL',
-    'SNIPPET'
+    'TASKS',
+    'ISSUES',
+    'NEXT',
+    'TIME',
+    'PROGRESS',
+    'REMARKS'
   ) NOT NULL,
   `tags` TEXT NULL,
   `done` TINYINT(1) NOT NULL DEFAULT 0,

@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { saveAccomplishmentImport } from "@/lib/accomplishment-import";
+import { countEntries } from "@/lib/models";
 import { requireUser } from "@/lib/session";
+import { feederName } from "@/lib/tank-live";
+import { emitTankFeed } from "@/lib/tank-live-server";
 
 export async function POST(request: Request) {
   try {
@@ -21,6 +24,20 @@ export async function POST(request: Request) {
     const result = await saveAccomplishmentImport(user.id, text);
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+
+    const stats = await countEntries(user.id, { day: "today" });
+    const start = Math.max(0, stats.total - result.entries.length);
+    const name = feederName(user);
+    for (let index = 0; index < result.entries.length; index += 1) {
+      const entry = result.entries[index];
+      await emitTankFeed({
+        id: entry.id,
+        title: entry.title,
+        userId: user.id,
+        name,
+        logs: start + index + 1,
+      });
     }
 
     return NextResponse.json(result, { status: 201 });

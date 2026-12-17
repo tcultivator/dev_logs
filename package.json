@@ -4,12 +4,17 @@
   "private": true,
   "main": "electron/main.js",
   "scripts": {
-    "dev": "next dev -H 0.0.0.0",
+    "dev": "node server.mjs --dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node server.mjs",
     "lint": "next lint",
     "electron": "electron .",
-    "widget": "concurrently --kill-others \"npm run dev\" \"wait-on http://127.0.0.1:3000 && electron .\""
+    "widget": "concurrently --kill-others \"npm run dev\" \"wait-on http://127.0.0.1:3000 && electron .\"",
+    "pm2:start": "pm2 start ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop dev-logs",
+    "pm2:restart": "pm2 restart dev-logs",
+    "pm2:status": "pm2 status",
+    "pm2:logs": "pm2 logs dev-logs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -19,7 +24,9 @@
     "next-auth": "^5.0.0-beta.32",
     "nodemailer": "^8.0.11",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -29,6 +36,7 @@
     "@types/react-dom": "^19.0.0",
     "concurrently": "^10.0.5",
     "electron": "^43.4.1",
+    "pm2": "^7.1.2",
     "typescript": "^5.7.0",
     "wait-on": "^9.1.0"
   }

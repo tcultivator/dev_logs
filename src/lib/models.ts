@@ -4,8 +4,20 @@ import { execute, getPool, query, SqlParamMap } from "@/lib/db";
 import {
   EntryType,
   TicketStatus,
+  endOfDay,
   isTicketType,
+  normalizeEntryType,
+  startOfDay,
 } from "@/lib/entries";
+import {
+  TIER_COUNT,
+  chosenTier,
+  isFishLine,
+  levelFromLogs,
+  lineTierCount,
+  tierInfo,
+  type FishLineId,
+} from "@/lib/fish";
 
 export type ProjectRow = RowDataPacket & {
   id: string;
@@ -77,13 +89,14 @@ export function mapProject(row: ProjectRow): Project {
 }
 
 export function mapEntry(row: EntryRow): Entry {
-  const status = isTicketType(row.type) ? row.status : null;
+  const type = normalizeEntryType(String(row.type));
+  const status = isTicketType(type) ? row.status : null;
   const done = status === "DONE" || Boolean(row.done);
   return {
     id: row.id,
     title: row.title,
     body: row.body,
-    type: row.type,
+    type,
     tags: row.tags,
     done,
     status,
@@ -163,6 +176,7 @@ async function requireOwnedProject(userId: string, projectId: string | null) {
 }
 
 export async function getEntry(userId: string, id: string) {
+  await ensureEntryTypes();
   const rows = await query<EntryRow[]>(
     `SELECT e.*,
             p.name AS project_name,
@@ -185,6 +199,7 @@ export async function listEntries(filters: {
   to?: Date;
   dateField?: "created_at" | "resolved_at";
 }) {
+  await ensureEntryTypes();
   const clauses: string[] = ["e.user_id = :userId"];
   const params: Record<string, string | number | Date> = {
     userId: filters.userId,
@@ -245,6 +260,209 @@ export async function listEntries(filters: {
   return rows.map(mapEntry);
 }
 
+/** Distinct titles for a project (newest first), for tank title picker. */
+export async function listProjectTitles(userId: string, projectId: string) {
+  const rows = await query<RowDataPacket[]>(
+    `SELECT title, MAX(created_at) AS latest
+     FROM entries
+     WHERE user_id = :userId
+       AND project_id = :projectId
+       AND TRIM(title) <> ''
+     GROUP BY title
+     ORDER BY latest DESC
+     LIMIT 200`,
+    { userId, projectId }
+  );
+  return rows
+    .map((row) => (typeof row.title === "string" ? row.title.trim() : ""))
+    .filter(Boolean);
+}
+
+export type TankMate = {
+  id: string;
+  name: string;
+  logs: number;
+  latestAt: string | null;
+  fishTier: number | null;
+  fishLine: FishLineId;
+};
+
+let fishTierColumnReady = false;
+let fishLineColumnReady = false;
+let entryTypesReady = false;
+
+async function ensureEntryTypes() {
+  if (entryTypesReady) return;
+  await execute(
+    `ALTER TABLE entries MODIFY COLUMN type ENUM(
+       'TICKET','LEARNING','DB_CHANGE','SQL','SNIPPET',
+       'TASKS','ISSUES','NEXT','TIME','PROGRESS','REMARKS'
+     ) NOT NULL`
+  );
+  await execute(
+    `UPDATE entries
+     SET type = 'TASKS'
+     WHERE type IN ('TICKET','LEARNING','DB_CHANGE','SQL','SNIPPET')`
+  );
+  await execute(
+    `ALTER TABLE entries MODIFY COLUMN type ENUM(
+       'TASKS','ISSUES','NEXT','TIME','PROGRESS','REMARKS'
+     ) NOT NULL`
+  );
+  entryTypesReady = true;
+}
+
+async function ensureFishTierColumn() {
+  if (fishTierColumnReady) return;
+  try {
+    await execute(
+      `ALTER TABLE users ADD COLUMN fish_tier TINYINT UNSIGNED NULL`
+    );
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code !== "ER_DUP_FIELDNAME") throw error;
+  }
+  fishTierColumnReady = true;
+}
+
+async function ensureFishLineColumn() {
+  if (fishLineColumnReady) return;
+  try {
+    await execute(`ALTER TABLE users ADD COLUMN fish_line VARCHAR(16) NULL`);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code !== "ER_DUP_FIELDNAME") throw error;
+  }
+  fishLineColumnReady = true;
+}
+
+function readFishLine(value: unknown): FishLineId {
+  return isFishLine(value) ? value : "classic";
+}
+
+function readFishTier(value: unknown) {
+  const tier = Number(value);
+  return tier >= 1 && tier <= TIER_COUNT ? tier : null;
+}
+
+export async function listTankMates() {
+  await ensureFishTierColumn();
+  await ensureFishLineColumn();
+  const from = startOfDay();
+  const to = endOfDay();
+  // Today's logs drive XP; last feed overall drives hunger/dying for every viewer.
+  const rows = await query<RowDataPacket[]>(
+    `SELECT u.id, u.name, u.email, u.created_at, u.fish_tier, u.fish_line,
+            COUNT(e.id) AS logs,
+            (
+              SELECT MAX(all_e.updated_at)
+              FROM entries all_e
+              WHERE all_e.user_id = u.id
+            ) AS latest_at
+     FROM users u
+     LEFT JOIN entries e
+       ON e.user_id = u.id
+      AND e.created_at >= :from
+      AND e.created_at <= :to
+     GROUP BY u.id, u.name, u.email, u.created_at, u.fish_tier, u.fish_line
+     ORDER BY u.created_at ASC`,
+    { from, to }
+  );
+  return rows.map((row) => {
+    const email = typeof row.email === "string" ? row.email : "";
+    return {
+      id: String(row.id),
+      // Fish tags use the email username only; users.name is for export.
+      name: email.split("@")[0] || "Fish",
+      logs: Number(row.logs ?? 0),
+      latestAt: row.latest_at ? toIso(row.latest_at as Date | string) : null,
+      fishTier: readFishTier(row.fish_tier),
+      fishLine: readFishLine(row.fish_line),
+    } satisfies TankMate;
+  });
+}
+
+export async function setFishChoice(
+  userId: string,
+  input: { tier?: number; line?: FishLineId }
+) {
+  await ensureFishTierColumn();
+  await ensureFishLineColumn();
+  const currentRows = await query<RowDataPacket[]>(
+    `SELECT fish_tier, fish_line FROM users WHERE id = :userId`,
+    { userId }
+  );
+  const previousLine = readFishLine(currentRows[0]?.fish_line);
+  const line = input.line ?? previousLine;
+  const stats = await countEntries(userId, { day: "today" });
+  const earned = tierInfo(levelFromLogs(stats.total), line).tier;
+  // Switching lines clears the old species pick; tier numbers mean different fish.
+  const lineChanged =
+    input.line !== undefined && input.line !== previousLine && input.tier === undefined;
+  let stored = lineChanged
+    ? null
+    : input.tier === undefined
+      ? readFishTier(currentRows[0]?.fish_tier)
+      : input.tier;
+  const tierFits =
+    stored != null &&
+    Number.isInteger(stored) &&
+    stored >= 1 &&
+    stored <= earned &&
+    stored <= lineTierCount(line);
+  if (stored != null && !tierFits) {
+    if (input.tier !== undefined) return null;
+    stored = null;
+  }
+  await execute(
+    `UPDATE users SET fish_tier = :tier, fish_line = :line WHERE id = :userId`,
+    { tier: stored, line, userId }
+  );
+  return {
+    tier: stored,
+    line,
+    worn: chosenTier(stats.total, stored, line),
+  };
+}
+
+export async function countEntries(
+  userId: string,
+  options?: { day?: "today" | Date }
+) {
+  const params: SqlParamMap = { userId };
+  let dayFilter = "";
+  if (options?.day) {
+    const day = options.day === "today" ? new Date() : options.day;
+    params.from = startOfDay(day);
+    params.to = endOfDay(day);
+    dayFilter = " AND created_at >= :from AND created_at <= :to";
+  }
+
+  const rows = await query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total, MAX(updated_at) AS latest_at
+     FROM entries WHERE user_id = :userId${dayFilter}`,
+    params
+  );
+  const latest = rows[0]?.latest_at;
+
+  // Hunger uses the last feed overall, even when XP is scoped to today.
+  let latestAt = latest ? toIso(latest as Date | string) : null;
+  if (options?.day) {
+    const all = await query<RowDataPacket[]>(
+      `SELECT MAX(updated_at) AS latest_at FROM entries WHERE user_id = :userId`,
+      { userId }
+    );
+    latestAt = all[0]?.latest_at
+      ? toIso(all[0].latest_at as Date | string)
+      : null;
+  }
+
+  return {
+    total: Number(rows[0]?.total ?? 0),
+    latestAt,
+  };
+}
+
 function ticketFieldsForType(
   type: EntryType,
   status?: TicketStatus | null,
@@ -271,6 +489,7 @@ export async function createEntry(input: {
   status?: TicketStatus | null;
   loggedOn?: Date | null;
 }) {
+  await ensureEntryTypes();
   await requireOwnedProject(input.userId, input.projectId);
   const id = newId();
   const when = input.loggedOn ?? new Date();

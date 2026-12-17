@@ -8,15 +8,17 @@ export type AppPage =
   | "capture"
   | "logs"
   | "projects"
-  | "scratch";
+  | "scratch"
+  | "users";
 
-const NAV: { id: AppPage; label: string }[] = [
-  { id: "dashboard", label: "Board" },
+export const NAV: { id: AppPage; label: string }[] = [
+  { id: "dashboard", label: "Tank" },
   { id: "analytics", label: "Analytics" },
   { id: "capture", label: "New log" },
   { id: "logs", label: "Logs" },
   { id: "scratch", label: "Scratch" },
   { id: "projects", label: "Projects" },
+  { id: "users", label: "Users" },
 ];
 
 const WIDGET_PAGES: AppPage[] = [
@@ -41,6 +43,7 @@ function widgetGlyph(page: AppPage) {
   if (page === "analytics") return "▦";
   if (page === "scratch") return "✎";
   if (page === "dashboard") return "◈";
+  if (page === "users") return "◎";
   return "▣";
 }
 
@@ -50,6 +53,7 @@ export default function AdminFrame({
   title,
   email,
   openCount,
+  isAdmin = false,
   onNavigate,
   onSearch,
   onSignOut,
@@ -60,6 +64,7 @@ export default function AdminFrame({
   title: string;
   email?: string | null;
   openCount: number;
+  isAdmin?: boolean;
   onNavigate: (page: AppPage) => void;
   onSearch?: (query: string) => void;
   onSignOut: () => void;
@@ -67,6 +72,7 @@ export default function AdminFrame({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const navItems = NAV.filter((item) => item.id !== "users" || isAdmin);
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -99,9 +105,12 @@ export default function AdminFrame({
     );
   }
 
+  const tankFocus = page === "dashboard";
+
   return (
-    <div className="desk">
+    <div className={`desk${tankFocus ? " desk--tank" : ""}`}>
       <div className="desk-frame">
+        {tankFocus ? null : (
         <header className="desk-top">
           <button
             type="button"
@@ -152,7 +161,7 @@ export default function AdminFrame({
             className={`desk-nav${open ? " desk-nav--open" : ""}`}
             aria-label="Primary"
           >
-            {NAV.map((item) => {
+            {navItems.map((item) => {
               const active = page === item.id;
               return (
                 <button
@@ -171,6 +180,7 @@ export default function AdminFrame({
             })}
           </nav>
         </header>
+        )}
         <main className="stage">{children}</main>
       </div>
     </div>

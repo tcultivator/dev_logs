@@ -61,8 +61,7 @@ async function apiFetch(input: string, init?: RequestInit) {
     throw new Error("Sign in required");
   }
   if (res.status === 403) {
-    window.location.assign("/set-password");
-    throw new Error("Set a password to continue");
+    throw new Error("You do not have access to that.");
   }
   return res;
 }

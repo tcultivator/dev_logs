@@ -1,5 +1,10 @@
+import { Suspense } from "react";
 import AuthScreen from "@/components/AuthScreen";
 
 export default function LoginPage() {
-  return <AuthScreen mode="login" />;
+  return (
+    <Suspense>
+      <AuthScreen />
+    </Suspense>
+  );
 }

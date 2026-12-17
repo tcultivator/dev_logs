@@ -276,6 +276,7 @@ export async function saveAccomplishmentImport(userId: string, text: string) {
   let created = 0;
   let from = "";
   let to = "";
+  const entries: { id: string; title: string }[] = [];
 
   for (const report of parsed.reports) {
     const loggedOn = parseLoggedOn(report.from);
@@ -294,16 +295,17 @@ export async function saveAccomplishmentImport(userId: string, text: string) {
         projectId = project.id;
       }
 
-      await createEntry({
+      const entry = await createEntry({
         userId,
         title: task.title,
         body: task.body,
-        type: "TICKET",
+        type: "TASKS",
         tags: null,
         projectId,
         status: "DONE",
         loggedOn: loggedOn.date,
       });
+      entries.push({ id: entry.id, title: entry.title });
       created += 1;
     }
 
@@ -311,5 +313,5 @@ export async function saveAccomplishmentImport(userId: string, text: string) {
     to = !to || report.to > to ? report.to : to;
   }
 
-  return { ok: true as const, created, from, to };
+  return { ok: true as const, created, from, to, entries };
 }

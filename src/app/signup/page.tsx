@@ -1,5 +1,5 @@
-import AuthScreen from "@/components/AuthScreen";
+import { redirect } from "next/navigation";
 
 export default function SignupPage() {
-  return <AuthScreen mode="signup" />;
+  redirect("/login");
 }
