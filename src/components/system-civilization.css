@@ -1,0 +1,424 @@
+@import url("https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600&display=swap");
+
+.desk-frame .stage:has(.home-stage) {
+  padding: 12px;
+}
+
+.home-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.home-view-toggle {
+  position: absolute;
+  z-index: 12;
+  top: 14px;
+  right: 14px;
+  left: auto;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 16, 28, 0.62);
+  color: #f4f6f8;
+  border-radius: 999px;
+  min-height: 32px;
+  padding: 4px 14px;
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22);
+}
+
+.home-view-toggle:hover {
+  background: rgba(18, 28, 46, 0.82);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.home-stage .tank-layout,
+.home-stage .civ-layout {
+  flex: 1;
+}
+
+.home-stage.is-civ .home-view-toggle {
+  left: auto;
+  right: 14px;
+}
+
+.civ-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 14px;
+  flex: 1;
+  height: calc(100dvh - 48px);
+  min-height: 560px;
+  padding-left: 44px;
+  font-family: Fredoka, system-ui, sans-serif;
+  color: #3b2413;
+}
+
+.civ-drawer {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(320px, 82vw);
+  transform: translateX(calc(-100% + 44px));
+  transition: transform 0.25s;
+}
+
+.civ-drawer.is-open {
+  transform: none;
+}
+
+.civ-drawer-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  color: #3b2413;
+  background: linear-gradient(#f8e7bd, #e6c98c);
+  border: 6px solid #8a5a32;
+  border-radius: 0 18px 18px 0;
+  box-shadow:
+    inset 0 0 0 2px #f0b83a,
+    inset 0 4px 14px #6b3f1c55,
+    0 8px 0 #5a3519,
+    0 16px 24px #0006;
+}
+
+.civ-drawer-panel h2 {
+  font-size: 1.1rem;
+  margin: 12px 0 4px;
+}
+
+.civ-drawer-tab {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  writing-mode: vertical-rl;
+  color: #fff;
+  background: linear-gradient(90deg, #8a5a32, #c08a55);
+  border: 3px solid #f0b83a;
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
+  padding: 14px 8px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 4px 5px 0 #5a3519, 6px 8px 12px #0006;
+}
+
+.civ-drawer-tab:active {
+  transform: translateY(-50%) translateX(2px);
+}
+
+.civ-world {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  background: #8fbf4e;
+  border-radius: 16px;
+  border: 8px solid #8a5a32;
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 0 3px #f0b83a,
+    0 8px 0 #5a3519,
+    0 16px 24px #0006;
+}
+
+.civ-town {
+  position: relative;
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.civ-town canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.civ-zoom {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.civ-zoom button {
+  min-width: 42px;
+  padding: 6px 10px;
+  color: #fff;
+  background: linear-gradient(#69b7ec, #2e77b5);
+  border: 2px solid #1d5484;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  text-shadow: 0 2px 0 #0006;
+  box-shadow: 0 5px 0 #1d5484, 0 8px 10px #0005, inset 0 2px 0 #fff7;
+  cursor: pointer;
+}
+
+.civ-tag {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #e8a92c;
+  border: 2px solid #2b2118;
+  z-index: 2;
+}
+
+.civ-tag span {
+  display: none !important;
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 200px;
+  background: #2b2118;
+  color: #fff;
+  border: 1px solid #e8a92c;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-shadow: 0 4px 0 #0008;
+}
+
+.civ-tag.on,
+.civ-tag:hover,
+.civ-tag:focus-visible,
+.civ-tag.auto,
+.civ-tag.hit {
+  z-index: 3;
+  background: #fff;
+}
+
+.civ-tag.on span,
+.civ-tag:hover span,
+.civ-tag:focus-visible span,
+.civ-tag.auto span,
+.civ-tag.hit span {
+  display: block !important;
+}
+
+.civ-tag.hit {
+  width: 20px;
+  height: 20px;
+  background: #fff;
+  box-shadow: 0 0 0 5px #ffd34d;
+}
+
+.civ-panel {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 18px;
+  color: #3b2413;
+  background: linear-gradient(#f8e7bd, #e6c98c);
+  border: 6px solid #8a5a32;
+  box-shadow:
+    inset 0 0 0 2px #f0b83a,
+    inset 0 4px 14px #6b3f1c55,
+    0 8px 0 #5a3519,
+    0 16px 24px #0006;
+}
+
+.civ-era {
+  margin: 0 0 8px;
+  text-align: center;
+  color: #fff;
+  background: linear-gradient(#d9503c, #9c2d20);
+  border: 3px solid #f0b83a;
+  border-radius: 12px;
+  padding: 4px 8px;
+  font-size: 1.45rem;
+  text-shadow: 0 2px 0 #5a140c;
+  box-shadow: 0 5px 0 #6e1f15, inset 0 2px 0 #fff5;
+}
+
+.civ-next {
+  margin: 4px 0;
+}
+
+.civ-bar {
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  border: 2px solid #6b3f1c;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #5a3519;
+}
+
+.civ-bar::-webkit-progress-bar {
+  background: #5a3519;
+}
+
+.civ-bar::-webkit-progress-value {
+  background: linear-gradient(#ffe479, #e59c12);
+}
+
+.civ-bar::-moz-progress-bar {
+  background: linear-gradient(#ffe479, #e59c12);
+}
+
+.civ-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.civ-form input,
+.civ-search {
+  flex: 1 1 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff8e3;
+  color: #3b2413;
+  border: 3px solid #a9774a;
+  box-shadow: inset 0 4px 6px #6b3f1c40, 0 1px 0 #fff;
+}
+
+.civ-form input::placeholder,
+.civ-search::placeholder {
+  color: #7a5a3c;
+}
+
+.civ-build,
+.civ-row button {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: #fff;
+  border-radius: 10px;
+}
+
+.civ-build {
+  flex: 1 1 100%;
+  font-size: 1.15rem;
+  margin-bottom: 5px;
+  padding: 10px 12px;
+  background: linear-gradient(#8fd45a, #4c9a2a);
+  border: 2px solid #2f6b18;
+  text-shadow: 0 2px 0 #0006;
+  box-shadow: 0 5px 0 #2f6b18, 0 8px 10px #0005, inset 0 2px 0 #fff7;
+}
+
+.civ-build:hover,
+.civ-zoom button:hover,
+.civ-row button:hover {
+  filter: brightness(1.08);
+}
+
+.civ-msg,
+.civ-error {
+  min-height: 1.5em;
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.civ-error {
+  color: #9c2d20;
+}
+
+.civ-search {
+  flex: none;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.civ-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.civ-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: linear-gradient(#fffaea, #f3e0b4);
+  border: 2px solid #c79a5e;
+  border-radius: 12px;
+  box-shadow: 0 4px 0 #a9774a;
+  padding: 8px 12px;
+  margin: 6px 2px 10px;
+}
+
+.civ-row.lit {
+  outline: 2px solid #e0a11b;
+  outline-offset: -2px;
+}
+
+.civ-row img {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.civ-row a {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.civ-row button {
+  padding: 4px 10px;
+  background: linear-gradient(#ee7a62, #b93a28);
+  border: 2px solid #7e2115;
+  box-shadow: 0 4px 0 #7e2115, inset 0 2px 0 #fff6;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 900px) {
+  .home-stage.is-civ {
+    overflow: auto;
+  }
+
+  .civ-layout {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .civ-world,
+  .civ-town {
+    height: 420px;
+  }
+
+  .civ-list {
+    max-height: 280px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .civ-drawer {
+    transition: none;
+  }
+}
