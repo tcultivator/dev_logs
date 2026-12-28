@@ -29,6 +29,8 @@ import {
 import AdminFrame, { NAV } from "@/components/AdminFrame";
 import AnalyticsView from "@/components/AnalyticsView";
 import FishTank, { type TankPellet } from "@/components/FishTank";
+import HomeViewToggle from "@/components/HomeViewToggle";
+import SystemCivilization from "@/components/SystemCivilization";
 import { io } from "socket.io-client";
 import { isTankCatch, isTankFeed, isTankFish, isTankNotice } from "@/lib/tank-live";
 import type { TankNotice } from "@/lib/tank-live";
@@ -182,6 +184,7 @@ export default function HomePage() {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).has("widget");
   });
+  const [harborOpen, setHarborOpen] = useState(false);
   const [page, setPage] = useState<Page>(() => {
     if (typeof window === "undefined") return "dashboard";
     const params = new URLSearchParams(window.location.search);
@@ -379,6 +382,16 @@ export default function HomePage() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("devlog-home-view") === "harbor") {
+        setHarborOpen(true);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     if (page === "users" && session?.user && !isAdmin) {
@@ -1859,6 +1872,27 @@ export default function HomePage() {
         ) : null}
 
         {page === "dashboard" ? (
+          <div className={`home-stage${harborOpen ? " is-civ" : ""}`}>
+            <HomeViewToggle
+              harbor={harborOpen}
+              onToggle={() => {
+                setHarborOpen((open) => {
+                  const next = !open;
+                  try {
+                    localStorage.setItem(
+                      "devlog-home-view",
+                      next ? "harbor" : "tank"
+                    );
+                  } catch {
+                    /* ignore */
+                  }
+                  return next;
+                });
+              }}
+            />
+            {harborOpen ? (
+              <SystemCivilization />
+            ) : (
           <FishTank
             userKey={fishKey}
             displayName={
@@ -1925,6 +1959,8 @@ export default function HomePage() {
           >
             {tankFeed()}
           </FishTank>
+            )}
+          </div>
         ) : null}
 
         {page === "capture" ? (

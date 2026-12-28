@@ -1,0 +1,446 @@
+.desk-frame .stage:has(.home-stage) {
+  padding: 12px;
+}
+
+.home-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.home-view-toggle {
+  position: absolute;
+  z-index: 12;
+  top: 14px;
+  right: 14px;
+  left: auto;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 16, 28, 0.62);
+  color: #f4f6f8;
+  border-radius: 999px;
+  min-height: 32px;
+  padding: 4px 14px;
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22);
+}
+
+.home-view-toggle:hover {
+  background: rgba(18, 28, 46, 0.82);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.home-stage .tank-layout,
+.home-stage .orrery-layout {
+  flex: 1;
+}
+
+.home-stage.is-orrery .home-view-toggle {
+  left: 14px;
+  right: auto;
+}
+
+.orrery-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 14px;
+  flex: 1;
+  height: calc(100dvh - 48px);
+  min-height: 560px;
+}
+
+.skyline-city {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 3px solid #2a2118;
+  background:
+    linear-gradient(180deg, #1a1430 0%, #2a2148 28%, #3d2a3a 52%, #1a2430 78%, #121820 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 196, 120, 0.16),
+    0 16px 36px rgba(0, 0, 0, 0.32);
+}
+
+.skyline-sky,
+.skyline-far,
+.skyline-road {
+  pointer-events: none;
+}
+
+.skyline-sky {
+  position: absolute;
+  inset: 0 0 38% 0;
+}
+
+.skyline-moon {
+  position: absolute;
+  top: 28px;
+  right: 42px;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 32%, #fff6d8, #f0d48a 58%, #c9a45a);
+  box-shadow: 0 0 36px 10px rgba(255, 220, 140, 0.28);
+}
+
+.skyline-haze {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 42%;
+  background: linear-gradient(180deg, transparent, rgba(255, 150, 90, 0.12));
+}
+
+.skyline-far {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 78px;
+  height: 140px;
+  opacity: 0.38;
+}
+
+.skyline-far-tower {
+  position: absolute;
+  bottom: 0;
+  background: #15121c;
+  border-radius: 3px 3px 0 0;
+}
+
+.skyline-street {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 52px 18px 14px;
+}
+
+.skyline-block {
+  min-height: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  align-content: flex-end;
+  gap: 22px 16px;
+}
+
+.skyline-building {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  min-width: 108px;
+  max-width: 188px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #f7f1e6;
+  cursor: pointer;
+}
+
+.skyline-sign {
+  display: block;
+  width: max-content;
+  max-width: 188px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #141018;
+  border: 1px solid rgba(255, 214, 140, 0.55);
+  box-shadow:
+    0 0 16px rgba(255, 186, 84, 0.28),
+    inset 0 0 12px rgba(255, 196, 96, 0.12);
+  color: #fff6e4;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.skyline-tower {
+  position: relative;
+  display: block;
+  background: linear-gradient(180deg, #3a3348, #241f2e 70%, #1a1622);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 8px 0 0 #16121c, 0 10px 18px rgba(0, 0, 0, 0.28);
+}
+
+.skyline-roof {
+  position: absolute;
+  left: -4px;
+  right: -10px;
+  top: -8px;
+  height: 10px;
+  background: #4a3d52;
+  clip-path: polygon(4% 100%, 12% 0, 92% 0, 100% 100%);
+}
+
+.skyline-side {
+  position: absolute;
+  top: 0;
+  right: -8px;
+  width: 8px;
+  height: 100%;
+  background: #16121c;
+}
+
+.skyline-windows {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 12px;
+  bottom: 28px;
+  display: grid;
+  gap: 6px 5px;
+}
+
+.skyline-windows span {
+  min-height: 8px;
+  border-radius: 1px;
+  background: #2a2433;
+}
+
+.skyline-windows span.is-lit {
+  background: #ffd27a;
+  box-shadow: 0 0 8px rgba(255, 196, 90, 0.55);
+}
+
+.skyline-building--staging .skyline-windows span.is-lit {
+  background: #c9b6ff;
+  box-shadow: 0 0 8px rgba(168, 140, 255, 0.5);
+}
+
+.skyline-building--local .skyline-windows span.is-lit {
+  background: #7eefd4;
+  box-shadow: 0 0 8px rgba(90, 220, 190, 0.45);
+}
+
+.skyline-building--other .skyline-windows span.is-lit {
+  background: #9ec4ff;
+  box-shadow: 0 0 8px rgba(130, 180, 255, 0.45);
+}
+
+.skyline-door {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 16px;
+  height: 22px;
+  margin-left: -8px;
+  background: #0d0b12;
+  border-radius: 8px 8px 0 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 214, 140, 0.25);
+}
+
+.skyline-kind {
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f0d7a8;
+}
+
+.skyline-building:hover .skyline-sign,
+.skyline-building:focus-visible .skyline-sign {
+  border-color: #ffe2a8;
+  box-shadow: 0 0 22px rgba(255, 196, 96, 0.45);
+}
+
+.skyline-building:hover .skyline-tower,
+.skyline-building:focus-visible .skyline-tower {
+  filter: brightness(1.08);
+}
+
+.skyline-building.is-opening .skyline-door {
+  background: #ffe2a8;
+  box-shadow: 0 0 16px rgba(255, 214, 140, 0.8);
+}
+
+.skyline-empty {
+  width: min(360px, 86%);
+  margin: auto;
+  padding: 18px 16px;
+  text-align: center;
+  color: #f4ead8;
+}
+
+.skyline-empty strong {
+  display: block;
+  font-size: 1.05rem;
+  margin-bottom: 6px;
+}
+
+.skyline-empty p {
+  margin: 0;
+  color: #d2c2a4;
+  font-size: 0.86rem;
+}
+
+.skyline-road {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 72px;
+  height: 72px;
+  background:
+    linear-gradient(180deg, #2a3038 0%, #1a1e24 100%);
+  border-top: 4px solid #3d4450;
+}
+
+.skyline-curb {
+  display: block;
+  height: 10px;
+  background: repeating-linear-gradient(
+    90deg,
+    #c9b48a 0 18px,
+    #8d7a58 18px 22px
+  );
+}
+
+.skyline-lane {
+  display: block;
+  width: 46%;
+  height: 4px;
+  margin: 24px auto 0;
+  background: repeating-linear-gradient(
+    90deg,
+    #e8d7a0 0 28px,
+    transparent 28px 48px
+  );
+  opacity: 0.7;
+}
+
+.orrery-console {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--ink);
+}
+
+.orrery-console-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.orrery-console-head p {
+  margin: 2px 0 10px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.orrery-form .field,
+.orrery-search.field {
+  margin-bottom: 8px;
+}
+
+.orrery-form textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.orrery-save {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.orrery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.orrery-row {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+
+.orrery-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orrery-row-top strong {
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orrery-row a {
+  display: block;
+  margin-top: 2px;
+  color: #9db4ff;
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-row .muted {
+  margin: 4px 0 0;
+  font-size: 0.72rem;
+}
+
+.orrery-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.orrery-row-actions .btn {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+}
+
+.orrery-error {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 0.78rem;
+}
+
+@media (max-width: 900px) {
+  .home-stage.is-orrery {
+    overflow: auto;
+  }
+
+  .orrery-layout {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .skyline-city {
+    height: min(68dvh, 560px);
+    min-height: 360px;
+  }
+
+  .skyline-tower {
+    max-height: 108px;
+  }
+
+  .orrery-console {
+    overflow: visible;
+  }
+}
