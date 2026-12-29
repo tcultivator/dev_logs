@@ -1,10 +1,11 @@
 @echo off
-cd /d "C:\Users\IT PC\Desktop\running system\dev_logs"
+cd /d "C:\Users\Administrator\Desktop\dev_logs"
 if not exist "server.mjs" (
   echo Could not find the Dev Logs folder:
-  echo C:\Users\IT PC\Desktop\running system\dev_logs
+  echo C:\Users\Administrator\Desktop\dev_logs
   pause
   exit /b 1
 )
 node server.mjs
 pause
+
